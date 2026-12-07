@@ -1,0 +1,42 @@
+{
+ "_note": "Metal prices from World Bank Pink Sheet where stated in price_sources; everything marked PLACEHOLDER must be calibrated with Reway's own cost and payout data.",
+ "usd_per_g": {
+  "Au": 131.228631,
+  "Ag": 1.811159,
+  "Pd": 30.0,
+  "Cu": 0.01403,
+  "Al": 0.003146,
+  "Fe": 0.0003,
+  "Co": 0.025
+ },
+ "recovery_rate": {
+  "Au": 0.9,
+  "Ag": 0.85,
+  "Pd": 0.85,
+  "Cu": 0.9,
+  "Al": 0.8,
+  "Fe": 0.9,
+  "Co": 0.7
+ },
+ "processing_usd_per_kg": 0.25,
+ "uncertainty": 0.35,
+ "recycle_co2_avoided_kg_per_kg": 1.2,
+ "reuse_embodied_co2_fraction": 0.6,
+ "data_wipe_usd_per_unit": 1.5,
+ "price_sources": {
+  "Au": "World Bank Pink Sheet, mean of last 3 months to 2026M11 (latest 3821 per troy oz)",
+  "Ag": "World Bank Pink Sheet, mean of last 3 months to 2026M11 (latest 47.4 per troy oz)",
+  "Cu": "World Bank Pink Sheet, mean of last 3 months to 2026M11 (latest 13109 per mt)",
+  "Al": "World Bank Pink Sheet, mean of last 3 months to 2026M11 (latest 3093 per mt)",
+  "Pd": "MANUAL PLACEHOLDER (not in Pink Sheet)",
+  "Fe": "MANUAL PLACEHOLDER (not in Pink Sheet)",
+  "Co": "MANUAL PLACEHOLDER (not in Pink Sheet)"
+ },
+ "price_month": "2026M11",
+ "margin": {
+  "default": 0.3
+ },
+ "refurb_cost_pct": 0.25,
+ "refiner_payable_share": 0.85,
+ "display_currency": "INR"
+}

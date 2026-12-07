@@ -1,0 +1,488 @@
+{
+ "currency": "INR",
+ "source": "Google Sheet (all tabs)",
+ "about": "Reway master rate list: every item from every tab of the price workbook, at the best price offered.",
+ "updated": "2026-12-05T10:36:42+00:00",
+ "items": [
+  {
+   "name": "AC 1 ton",
+   "unit": "PIECE",
+   "price": 3000.0,
+   "best_from": "Scrap Uncle",
+   "sheet_row": "AC 1 ton",
+   "typical_kg": 40
+  },
+  {
+   "name": "AC 1.5 ton",
+   "unit": "PIECE",
+   "price": 4200.0,
+   "best_from": "Scrap Uncle",
+   "sheet_row": "AC 1.5 ton",
+   "typical_kg": 40
+  },
+  {
+   "name": "AC 2 ton",
+   "unit": "PIECE",
+   "price": 4500.0,
+   "best_from": "Scrap Uncle",
+   "sheet_row": "AC 2 ton",
+   "typical_kg": 40
+  },
+  {
+   "name": "All-in-One Desktop",
+   "unit": "PIECE",
+   "price": 1500.0,
+   "best_from": "EWRH",
+   "sheet_row": "All In One Desktop",
+   "typical_kg": 9.0
+  },
+  {
+   "name": "Aluminium Scrap",
+   "unit": "KG",
+   "price": 140.0,
+   "best_from": "Anubhav-EWaste",
+   "sheet_row": "ALUMINIUM",
+   "typical_kg": 1.0
+  },
+  {
+   "name": "Battery 100 AH",
+   "unit": "PIECE",
+   "price": 2000.0,
+   "best_from": "EWRH",
+   "sheet_row": "100 AH Battery",
+   "typical_kg": 12.0
+  },
+  {
+   "name": "Battery 42 AH",
+   "unit": "PIECE",
+   "price": 900.0,
+   "best_from": "EWRH",
+   "sheet_row": "42 AH Battery",
+   "typical_kg": 12.0
+  },
+  {
+   "name": "Biometric Machine",
+   "unit": "PIECE",
+   "price": 50.0,
+   "best_from": "Compiled",
+   "sheet_row": "FINGER MACHINE",
+   "typical_kg": 0.5
+  },
+  {
+   "name": "CPU Fan",
+   "unit": "PIECE",
+   "price": 25.0,
+   "best_from": "Anubhav-EWaste",
+   "sheet_row": "CPU FAN",
+   "typical_kg": 0.2
+  },
+  {
+   "name": "CRT TV",
+   "unit": "PIECE",
+   "price": 150.0,
+   "best_from": "Scrap Uncle",
+   "sheet_row": "CRT TV",
+   "typical_kg": 14.0
+  },
+  {
+   "name": "Card Swipe Machine",
+   "unit": "PIECE",
+   "price": 20.0,
+   "best_from": "Compiled",
+   "sheet_row": "SWIPE MACHINE WITH CHARGER",
+   "typical_kg": 0.4
+  },
+  {
+   "name": "Ceiling Fan",
+   "unit": "KG",
+   "price": 35.0,
+   "best_from": "Scrap Uncle",
+   "sheet_row": "Ceiling Fan",
+   "typical_kg": 4
+  },
+  {
+   "name": "Computer CPU",
+   "unit": "KG",
+   "price": 70.0,
+   "best_from": "Karo Sambhav",
+   "sheet_row": "CPU",
+   "typical_kg": 9.0
+  },
+  {
+   "name": "Computer Cabinet",
+   "unit": "PIECE",
+   "price": 40.0,
+   "best_from": "Anubhav-EWaste",
+   "sheet_row": "CABINET",
+   "typical_kg": 6.0
+  },
+  {
+   "name": "Copper Power Cable",
+   "unit": "KG",
+   "price": 70.0,
+   "best_from": "Anubhav-EWaste",
+   "sheet_row": "POWER CABLE COPPER",
+   "typical_kg": 1.0
+  },
+  {
+   "name": "Copper Scrap",
+   "unit": "KG",
+   "price": 500.0,
+   "best_from": "Anubhav-EWaste",
+   "sheet_row": "COPPER",
+   "typical_kg": 1.0
+  },
+  {
+   "name": "DVD Drive",
+   "unit": "PIECE",
+   "price": 25.0,
+   "best_from": "Anubhav-EWaste",
+   "sheet_row": "DVD",
+   "typical_kg": 0.8
+  },
+  {
+   "name": "Fax Machine",
+   "unit": "PIECE",
+   "price": 300.0,
+   "best_from": "EWRH",
+   "sheet_row": "Fax Machine",
+   "typical_kg": 8.0
+  },
+  {
+   "name": "Front Load Fully",
+   "unit": "PIECE",
+   "price": 800.0,
+   "best_from": "Scrap Uncle",
+   "sheet_row": "Front Load Fully",
+   "typical_kg": 40
+  },
+  {
+   "name": "Geyser",
+   "unit": "KG",
+   "price": 20.0,
+   "best_from": "Scrap Uncle",
+   "sheet_row": "Geyser",
+   "typical_kg": 12
+  },
+  {
+   "name": "Hand-held Metal Detector",
+   "unit": "PIECE",
+   "price": 10.0,
+   "best_from": "Compiled",
+   "sheet_row": "HHMD",
+   "typical_kg": 0.5
+  },
+  {
+   "name": "Hard Disk",
+   "unit": "PIECE",
+   "price": 70.0,
+   "best_from": "Anubhav-EWaste",
+   "sheet_row": "HARD DISK DAMAGED",
+   "typical_kg": 0.6
+  },
+  {
+   "name": "Heavy E-Waste",
+   "unit": "KG",
+   "price": 30.0,
+   "best_from": "Scrap Uncle",
+   "sheet_row": "Heavy E-Waste",
+   "typical_kg": 15.0
+  },
+  {
+   "name": "Induction Cooktop",
+   "unit": "PIECE",
+   "price": 100.0,
+   "best_from": "Compiled",
+   "sheet_row": "INDUCTION",
+   "typical_kg": 2.5
+  },
+  {
+   "name": "Iron Cooler",
+   "unit": "KG",
+   "price": 30.0,
+   "best_from": "Scrap Uncle",
+   "sheet_row": "Iron Cooler",
+   "typical_kg": 10
+  },
+  {
+   "name": "Keyboard",
+   "unit": "KG",
+   "price": 23.0,
+   "best_from": "Karo Sambhav",
+   "sheet_row": "Keyboard",
+   "typical_kg": 0.6
+  },
+  {
+   "name": "LED TV",
+   "unit": "KG",
+   "price": 30.0,
+   "best_from": "Anubhav-EWaste",
+   "sheet_row": "LED TV 32-40 INCH",
+   "typical_kg": 9.0
+  },
+  {
+   "name": "Lamination Machine",
+   "unit": "PIECE",
+   "price": 100.0,
+   "best_from": "Compiled",
+   "sheet_row": "LAMINATION MACHINE",
+   "typical_kg": 3.0
+  },
+  {
+   "name": "Laptop",
+   "unit": "PIECE",
+   "price": 1000.0,
+   "best_from": "PWL",
+   "sheet_row": "Laptop",
+   "typical_kg": 2.2
+  },
+  {
+   "name": "Laptop Charger",
+   "unit": "PIECE",
+   "price": 4.0,
+   "best_from": "Compiled",
+   "sheet_row": "laptop charger",
+   "typical_kg": 0.2
+  },
+  {
+   "name": "Light E-Waste",
+   "unit": "KG",
+   "price": 15.0,
+   "best_from": "Scrap Uncle",
+   "sheet_row": "Light E-Waste",
+   "typical_kg": 0.6
+  },
+  {
+   "name": "Microwave",
+   "unit": "PIECE",
+   "price": 200.0,
+   "best_from": "Scrap Uncle",
+   "sheet_row": "Microwave",
+   "typical_kg": 12
+  },
+  {
+   "name": "Mobile Charger / Power Adaptor",
+   "unit": "PIECE",
+   "price": 2.0,
+   "best_from": "Compiled",
+   "sheet_row": "power adaptor",
+   "typical_kg": 0.2
+  },
+  {
+   "name": "Mobile Phone",
+   "unit": "PIECE",
+   "price": 40.0,
+   "best_from": "Scrap Uncle",
+   "sheet_row": "Mobile Phone",
+   "typical_kg": 0.18
+  },
+  {
+   "name": "Monitor (CRT)",
+   "unit": "PIECE",
+   "price": 450.0,
+   "best_from": "EWRH",
+   "sheet_row": "CRT Monitor",
+   "typical_kg": 14.0
+  },
+  {
+   "name": "Monitor (LCD)",
+   "unit": "PIECE",
+   "price": 300.0,
+   "best_from": "Sheet7",
+   "sheet_row": "TFT",
+   "typical_kg": 4.0
+  },
+  {
+   "name": "Motherboard / PCB",
+   "unit": "KG",
+   "price": 190.0,
+   "best_from": "Anubhav-EWaste",
+   "sheet_row": "MOTHEBOARD DOUBLE IC",
+   "typical_kg": 0.5
+  },
+  {
+   "name": "Mouse",
+   "unit": "PIECE",
+   "price": 16.67,
+   "best_from": "6R",
+   "sheet_row": "Mouse",
+   "typical_kg": 0.6
+  },
+  {
+   "name": "Omni Meter",
+   "unit": "PIECE",
+   "price": 10.0,
+   "best_from": "Compiled",
+   "sheet_row": "OMNI METER",
+   "typical_kg": 0.4
+  },
+  {
+   "name": "Paper Shredder",
+   "unit": "KG",
+   "price": 10.0,
+   "best_from": "Karo Sambhav",
+   "sheet_row": "Paper Shredder",
+   "typical_kg": 8.0
+  },
+  {
+   "name": "Plastic Cooler",
+   "unit": "KG",
+   "price": 15.0,
+   "best_from": "Scrap Uncle",
+   "sheet_row": "Plastic Cooler",
+   "typical_kg": 10
+  },
+  {
+   "name": "Printer",
+   "unit": "PIECE",
+   "price": 666.67,
+   "best_from": "6R",
+   "sheet_row": "Printer",
+   "typical_kg": 8.0
+  },
+  {
+   "name": "Processor (CPU chip)",
+   "unit": "PIECE",
+   "price": 10.0,
+   "best_from": "Anubhav-EWaste",
+   "sheet_row": "CPU",
+   "typical_kg": 0.03
+  },
+  {
+   "name": "RAM",
+   "unit": "PIECE",
+   "price": 25.0,
+   "best_from": "Anubhav-EWaste",
+   "sheet_row": "RAM ANY KIND",
+   "typical_kg": 0.02
+  },
+  {
+   "name": "Router / Modem",
+   "unit": "KG",
+   "price": 15.0,
+   "best_from": "Scrap Uncle",
+   "sheet_row": "Light E-Waste",
+   "typical_kg": 2.0
+  },
+  {
+   "name": "SMPS / Power Supply",
+   "unit": "PIECE",
+   "price": 50.0,
+   "best_from": "Anubhav-EWaste",
+   "sheet_row": "SMPS",
+   "typical_kg": 1.5
+  },
+  {
+   "name": "Scanner",
+   "unit": "PIECE",
+   "price": 700.0,
+   "best_from": "6R",
+   "sheet_row": "Scanner",
+   "typical_kg": 8.0
+  },
+  {
+   "name": "Semi Auto",
+   "unit": "PIECE",
+   "price": 600.0,
+   "best_from": "Scrap Uncle",
+   "sheet_row": "Semi Auto",
+   "typical_kg": 40
+  },
+  {
+   "name": "Single Door Fridge",
+   "unit": "PIECE",
+   "price": 800.0,
+   "best_from": "Scrap Uncle",
+   "sheet_row": "Single Door Fridge",
+   "typical_kg": 40
+  },
+  {
+   "name": "Tablet",
+   "unit": "PIECE",
+   "price": 40.0,
+   "best_from": "Scrap Uncle",
+   "sheet_row": "Tablet",
+   "typical_kg": 0.5
+  },
+  {
+   "name": "Telephone",
+   "unit": "PIECE",
+   "price": 16.0,
+   "best_from": "6R",
+   "sheet_row": "Beetle Telephone",
+   "typical_kg": 1.0
+  },
+  {
+   "name": "Toner / Ink Cartridge",
+   "unit": "PIECE",
+   "price": 50.0,
+   "best_from": "EWRH",
+   "sheet_row": "Blank Cartridges",
+   "typical_kg": 0.5
+  },
+  {
+   "name": "Top Load Fully",
+   "unit": "PIECE",
+   "price": 600.0,
+   "best_from": "Scrap Uncle",
+   "sheet_row": "Top Load Fully",
+   "typical_kg": 40
+  },
+  {
+   "name": "Tube Light / Lamp",
+   "unit": "KG",
+   "price": 50.0,
+   "best_from": "PWL",
+   "sheet_row": "TubeLight Lamps",
+   "typical_kg": 0.3
+  },
+  {
+   "name": "UPS",
+   "unit": "KG",
+   "price": 30.0,
+   "best_from": "Karo Sambhav",
+   "sheet_row": "UPS",
+   "typical_kg": 12.0
+  },
+  {
+   "name": "UPS (without battery)",
+   "unit": "PIECE",
+   "price": 100.0,
+   "best_from": "Anubhav-EWaste",
+   "sheet_row": "UPS WITHOUT BATTERY",
+   "typical_kg": 12.0
+  },
+  {
+   "name": "UPS Battery",
+   "unit": "PIECE",
+   "price": 700.0,
+   "best_from": "Sheet7",
+   "sheet_row": "battery",
+   "typical_kg": 12.0
+  },
+  {
+   "name": "Wall Fan",
+   "unit": "PIECE",
+   "price": 100.0,
+   "best_from": "Compiled",
+   "sheet_row": "WALL FAN",
+   "typical_kg": 3.0
+  },
+  {
+   "name": "Water Dispenser",
+   "unit": "PIECE",
+   "price": 150.0,
+   "best_from": "PWL",
+   "sheet_row": "Water Dispenser",
+   "typical_kg": 12.0
+  },
+  {
+   "name": "Window AC",
+   "unit": "PIECE",
+   "price": 4000.0,
+   "best_from": "Scrap Uncle",
+   "sheet_row": "Window AC",
+   "typical_kg": 35
+  }
+ ]
+}

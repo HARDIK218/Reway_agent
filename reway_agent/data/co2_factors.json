@@ -1,0 +1,145 @@
+{
+  "_about": "Avoided-emissions factors (kg CO2e). Each has a low/high range and a source. 'ESTIMATE' marks numbers not yet backed by a published source: replace with Reway or LCA data.",
+  "metal_saving_kg_per_kg": {
+    "Al": {
+      "low": 13.0,
+      "high": 14.6,
+      "source": "IAI 2022: primary 15.1 vs recycling 0.52 kg CO2e/kg (international-aluminium.org); low end allows regional/boundary differences"
+    },
+    "Fe": {
+      "low": 1.5,
+      "high": 1.67,
+      "source": "LCA on worldsteel data: 1.5 kg CO2e avoided per kg scrap; EuRIC factsheet 1.67"
+    },
+    "Cu": {
+      "low": 2.0,
+      "high": 3.0,
+      "source": "EuRIC: 65% CO2 saving vs primary; Thunder Said Energy: ~3 t CO2/t avoided"
+    },
+    "Au": {
+      "low": 8000.0,
+      "high": 14000.0,
+      "source": "Mining ~16 t CO2e/kg Au vs WEEE recycling 2-7.9 t CO2e/kg Au (PMC7445229; KIT 2025). Net of e-waste recycling burden"
+    }
+  },
+  "reuse": {
+    "displacement_low": 0.4,
+    "displacement_high": 0.8,
+    "source": "Share of a new device's manufacturing footprint avoided when a used one is reused. ESTIMATE range: not every reused device replaces a new purchase"
+  },
+  "manufacturing_kg": {
+    "laptop": {
+      "value": 200,
+      "source": "Dell Latitude PCFs: totals 110-311 kg CO2e, manufacturing ~74-77% (dell.com/PCF)"
+    },
+    "smartphone": {
+      "value": 55,
+      "source": "ESTIMATE"
+    },
+    "tablet": {
+      "value": 90,
+      "source": "ESTIMATE"
+    },
+    "desktop_pc": {
+      "value": 250,
+      "source": "ESTIMATE"
+    },
+    "server": {
+      "value": 1300,
+      "source": "ESTIMATE"
+    },
+    "monitor_lcd": {
+      "value": 300,
+      "source": "ESTIMATE"
+    },
+    "network_gear": {
+      "value": 100,
+      "source": "ESTIMATE"
+    },
+    "printer": {
+      "value": 150,
+      "source": "ESTIMATE"
+    }
+  },
+  "refrigerant": {
+    "_about": "Credited only when Reway recovers the gas instead of it being vented. Range: remaining charge x recovery efficiency x GWP100 (IPCC AR5)",
+    "gwp": {
+      "R-22": 1810,
+      "R-410A": 1924,
+      "R-32": 677,
+      "R-134a": 1300,
+      "R-600a": 3
+    },
+    "gwp_source": "IPCC AR5 GWP100 (via CARB / Umweltbundesamt tables); R-600a per EPA reference table",
+    "units": {
+      "split_ac": {
+        "charge_kg_low": 0.6,
+        "charge_kg_high": 1.5,
+        "gas_low": "R-32",
+        "gas_high": "R-22",
+        "source": "1.5 t split: R-32 ~0.6-1.0 kg, R-22 ~1.2-1.5 kg (retail guides; Haier R-32 spec 1.0 kg)",
+        "by_age": {
+          "gt6": {
+            "gas_low": "R-22",
+            "gas_high": "R-22",
+            "charge_kg_low": 1.2,
+            "charge_kg_high": 1.5
+          },
+          "lt3": {
+            "gas_low": "R-32",
+            "gas_high": "R-410A",
+            "charge_kg_low": 0.6,
+            "charge_kg_high": 1.2
+          }
+        }
+      },
+      "window_ac": {
+        "charge_kg_low": 0.5,
+        "charge_kg_high": 1.2,
+        "gas_low": "R-32",
+        "gas_high": "R-22",
+        "source": "ESTIMATE",
+        "by_age": {
+          "gt6": {
+            "gas_low": "R-22",
+            "gas_high": "R-22",
+            "charge_kg_low": 0.8,
+            "charge_kg_high": 1.2
+          },
+          "lt3": {
+            "gas_low": "R-32",
+            "gas_high": "R-410A",
+            "charge_kg_low": 0.5,
+            "charge_kg_high": 1.0
+          }
+        }
+      },
+      "refrigerator": {
+        "charge_kg_low": 0.05,
+        "charge_kg_high": 0.15,
+        "gas_low": "R-600a",
+        "gas_high": "R-134a",
+        "source": "ESTIMATE",
+        "by_age": {
+          "gt6": {
+            "gas_low": "R-134a",
+            "gas_high": "R-134a",
+            "charge_kg_low": 0.08,
+            "charge_kg_high": 0.15
+          },
+          "lt3": {
+            "gas_low": "R-600a",
+            "gas_high": "R-600a",
+            "charge_kg_low": 0.04,
+            "charge_kg_high": 0.08
+          }
+        }
+      }
+    },
+    "remaining_low": 0.5,
+    "remaining_high": 0.9,
+    "recovery_low": 0.8,
+    "recovery_high": 0.95,
+    "_by_age": "Gas follows the unit's age: India phased R-22 out of new AC manufacture under its HCFC Phase-out Management Plan (2025) and brands moved to R-32 / R-410A from about 2012; older fridges use R-134a, newer ones R-600a. Unknown or 3-6 years keeps the full range."
+  }
+}

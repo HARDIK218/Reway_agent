@@ -1,0 +1,26 @@
+{
+ "label": "graph",
+ "passed": 28,
+ "total": 30,
+ "median_s": 8.5,
+ "fails": [
+  {
+   "msg": "there is only 1 monitor, the other thing is a laptop",
+   "got": [
+    "monitor_lcd x1 unknown",
+    "laptop x1 unknown"
+   ],
+   "reply": "Updated your list. Does the lcd/led monitor power on?"
+  },
+  {
+   "msg": "some of the laptops work",
+   "got": [
+    "laptop x1 working",
+    "printer x2 unknown",
+    "monitor_lcd x4 unknown",
+    "keyboard_mouse x6 unknown"
+   ],
+   "reply": "Updated your list. What model is the laptop? You can also photograph its label."
+  }
+ ]
+}

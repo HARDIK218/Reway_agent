@@ -1,0 +1,18 @@
+fastapi
+uvicorn[standard]
+python-multipart
+pillow
+reportlab
+httpx
+ddgs
+pytesseract
+langgraph
+langgraph-checkpoint-sqlite
+langchain-core
+# open-source photo detector (REWAY_DETECTOR=owlv2); large download, CPU is fine:
+torch
+scipy
+transformers
+# tests:
+pytest
+openpyxl>=3.1
