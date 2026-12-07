@@ -673,6 +673,7 @@ async function calcLogistics() {
   $("log-btn").disabled = true;
   $("log-btn").textContent = "Calculating...";
   $("log-err").textContent = "";
+  $("log-loc").dataset.last = loc;
   try {
     const r = await fetch(`/api/quote/${quote.id}/logistics`, {
       method: "POST",
@@ -726,6 +727,11 @@ async function calcLogistics() {
 $("log-btn").onclick = calcLogistics;
 $("log-loader").onchange = () => { if (logisticsData || $("log-loc").value.trim()) calcLogistics(); };
 $("log-loc").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); calcLogistics(); } };
+$("log-loc").onblur = () => {
+  const v = $("log-loc").value.trim();
+  if (v && $("log-loc").dataset.last !== v) calcLogistics();
+};
+$("log-km").onchange = () => { if ($("log-loc").value.trim() || parseFloat($("log-km").value) > 0) calcLogistics(); };
 
 $("send").onclick = async () => {
   if (!quote) return;

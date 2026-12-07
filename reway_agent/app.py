@@ -55,6 +55,14 @@ async def _lifespan(_app):
 app = FastAPI(title="Reway Instant Quote", version="0.1.0", lifespan=_lifespan)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
+
+@app.middleware("http")
+async def _no_stale_static(request: Request, call_next):
+    resp = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
 _detector = None
 _lookup = None
 _reader = None
