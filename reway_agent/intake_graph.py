@@ -18,6 +18,7 @@ so a conversation survives restarts and the confirm step can be answered later.
 import os
 import re
 import sqlite3
+import threading
 from pathlib import Path
 from typing import TypedDict
 
@@ -137,7 +138,12 @@ def verify(s: IntakeState) -> IntakeState:
 
 def variants(s: IntakeState) -> IntakeState:
     items = _items(s)
+    cat_counts: dict[str, int] = {}
     for it in items:
+        cat_counts[it.category] = cat_counts.get(it.category, 0) + 1
+    for it in items:
+        if cat_counts[it.category] != 1:      # avoid stamping one unit's variant across sibling lines of the same category
+            continue
         v = infer_variant(it.category, s["message"])
         if v and not infer_variant(it.category, f"{it.model} {it.note}"):
             it.note = (it.note + " " + v).strip()[:200]
@@ -218,20 +224,26 @@ def build(checkpointer):
 
 
 _graph = None
+_graph_lock = threading.Lock()
 
 
 def graph():
     """Graph with a SQLite checkpointer next to the app database (in-memory when sqlite saver is not installed)."""
     global _graph
     if _graph is None:
-        try:
-            from langgraph.checkpoint.sqlite import SqliteSaver
-            from .store import DB_PATH
-            path = Path(os.getenv("REWAY_GRAPH_DB", Path(DB_PATH).with_name("reway_graph.db")))
-            saver = SqliteSaver(sqlite3.connect(path, check_same_thread=False))
-        except ImportError:
-            saver = InMemorySaver()
-        _graph = build(saver)
+        with _graph_lock:
+            if _graph is None:
+                try:
+                    from langgraph.checkpoint.sqlite import SqliteSaver
+                    from .store import DB_PATH
+                    path = Path(os.getenv("REWAY_GRAPH_DB", Path(DB_PATH).with_name("reway_graph.db")))
+                    conn = sqlite3.connect(path, check_same_thread=False, timeout=15.0)
+                    conn.execute("PRAGMA journal_mode=WAL")
+                    conn.execute("PRAGMA busy_timeout=10000")
+                    saver = SqliteSaver(conn)
+                except ImportError:
+                    saver = InMemorySaver()
+                _graph = build(saver)
     return _graph
 
 

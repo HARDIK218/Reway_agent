@@ -3,413 +3,896 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Reway | Enterprise E-Waste Valuation &amp; ESG Compliance (India)</title>
-<link rel="stylesheet" href="/static/styles.css?v=20261207a">
+<title>Reway — ITAD &amp; E-Waste Valuation</title>
+<link rel="stylesheet" href="/static/styles.css?v=20261227g">
 </head>
 <body>
-<!-- Sticky Top Navigation -->
-<nav class="topbar">
-  <div class="topbar-inner">
-    <a class="brand-lockup" href="#top">
+<div class="app-shell">
+  <!-- Dark Left Rail -->
+  <aside class="sidebar">
+    <a class="brand" href="#overview" data-nav="overview">
       <div class="brand-mark" aria-hidden="true">
-        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M7 19H4.815a1.83 1.83 0 0 1-1.57-.881 1.785 1.785 0 0 1-.004-1.784L7.196 9.5"/>
-          <path d="M11 19h8.2a1.8 1.8 0 0 0 1.55-.89 1.78 1.78 0 0 0 0-1.78l-1.9-3.3"/>
-          <path d="M9.6 5.3a1.8 1.8 0 0 1 3.12 0l4.1 7.1"/>
-          <path d="m14 16-3 3 3 3"/>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M7 19H4.8a1.8 1.8 0 0 1-1.6-2.7L7.2 9.5"/>
+          <path d="M11 19h8.2a1.8 1.8 0 0 0 1.6-2.7L18.9 13"/>
+          <path d="M9.6 5.3a1.8 1.8 0 0 1 3.1 0l4.1 7.1"/>
         </svg>
       </div>
       <div>
         <div class="brand-name">Reway</div>
-        <div class="brand-sub">India ITAD &amp; E-Waste Valuation</div>
+        <div class="brand-sub">India ITAD Desk</div>
       </div>
     </a>
 
-    <div class="nav-steps" aria-label="Quote workflow">
-      <a href="#sec-intake" id="s1" class="nav-step on"><span class="dot">1</span>Add Equipment</a>
-      <a href="#sec-workbench" id="s2" class="nav-step"><span class="dot">2</span>Confirm Details</a>
-      <a href="#sec-impact" id="s3" class="nav-step"><span class="dot">3</span>Offer &amp; ESG</a>
-      <a href="#sec-lead" id="s4" class="nav-step"><span class="dot">4</span>Book Pickup</a>
-    </div>
+    <nav class="side-nav" aria-label="Primary">
+      <div class="nav-section-label">Workspace</div>
+      <button type="button" class="side-btn mode-tab on" data-mode="overview">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+        Overview
+      </button>
+      <button type="button" class="side-btn mode-tab" data-mode="desk">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+        Deals
+      </button>
+      <button type="button" class="side-btn mode-tab" data-mode="audit">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+        Compliance
+      </button>
+      <button type="button" class="side-btn mode-tab" data-mode="actuals">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+        Actuals
+      </button>
 
-    <div class="nav-actions">
-      <span class="pill-dark" title="Active region and payout currency">
-        <span id="health-led" class="status-led"></span>
-        <span id="health-label">India (INR)</span>
-      </span>
-      <button type="button" id="open-staff" class="btn-ghost-light sm" style="padding:5px 10px;font-size:12px;">Staff Portal</button>
-    </div>
-  </div>
-</nav>
+      <div class="nav-section-label">Tools</div>
+      <button type="button" class="side-btn mode-tab" data-mode="quick">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3-3L6 21"/></svg>
+        Quick Quote
+      </button>
+    </nav>
 
-<!-- Hero Band -->
-<header id="top" class="hero-band">
-  <div class="wrap hero-grid">
-    <div>
-      <h1>Instant E-Waste Quote &amp; Impact Report</h1>
-      <p>Upload photos or describe your IT assets and appliances. Get a rate-card-floored INR payout backed by live Indian second-hand market listings, CO2e savings, and India EPR compliance.</p>
-      <div class="hero-badges">
-        <span class="hero-badge">Zero-AI Pricing Arithmetic</span>
-        <span class="hero-badge">Photos Never Stored</span>
-        <span class="hero-badge">E-Waste Rules 2022 &amp; DPDP Ready</span>
+    <div class="side-foot">
+      <div class="side-meta">
+        <span><span id="health-led" class="led"></span><span id="health-label">India · INR</span></span>
+        <span id="staff-mode-label" style="font-size:10.5px;opacity:0.75;">Demo</span>
       </div>
+      <button type="button" id="open-staff" class="side-btn">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        Settings
+      </button>
     </div>
-    <div id="sys-bar" class="sys-bar">
-      <span>Engine:</span>
-      <span class="sys-chip" id="chip-det">Vision: checking...</span>
-      <span class="sys-chip" id="chip-mkt">Market: checking...</span>
-      <span class="sys-chip" id="chip-ocr">OCR: checking...</span>
-      <span class="sys-chip" id="chip-llm">Assistant: checking...</span>
-    </div>
-  </div>
-</header>
+  </aside>
 
-<main class="wrap">
-  <!-- STAGE 1: INTAKE -->
-  <section id="sec-intake" class="card">
-    <div class="card-head">
-      <div class="card-title">
-        <div class="icon-box" aria-hidden="true">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
-        </div>
-        <div>
-          <h2>1. Add Your Equipment</h2>
-          <div class="mut">Upload equipment photos, type a plain-English / Hinglish summary, or combine both.</div>
-        </div>
+  <!-- Main Column -->
+  <div class="main-col">
+    <header class="topbar">
+      <div class="topbar-left">
+        <h1 id="page-title" class="page-title">Overview</h1>
+        <button type="button" id="info-btn" class="info-btn" aria-haspopup="dialog" aria-controls="info-modal" title="Detailed guide for this page">
+          <span class="info-dot" aria-hidden="true">i</span>
+          <span>How this page works</span>
+        </button>
+        <span id="active-ref-pill" class="tag slate hidden"></span>
       </div>
-      <span class="tag">India (INR)</span>
-      <input id="region" type="hidden" value="IN">
-    </div>
-
-    <div class="intake-grid">
-      <div>
-        <div id="drop" class="dropzone" tabindex="0" role="button" aria-label="Upload equipment photos">
-          <div class="dropzone-icon" aria-hidden="true">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
-          </div>
-          <strong>Drop equipment photos here or click to browse</strong>
-          <span>Supports up to 12 photos (JPG, PNG, WEBP &bull; max 10 MB each)</span>
-        </div>
-        <input id="file" type="file" accept="image/*" multiple class="hidden">
-        <div id="thumbs" class="thumb-grid"></div>
-
-        <div class="preset-row">
-          <span class="mut">Quick fill:</span>
-          <button type="button" class="preset-btn" data-preset="10 Dell Latitude 5420 laptops that work, 8 LCD monitors, and 10 keyboards">IT Office Clearout</button>
-          <button type="button" class="preset-btn" data-preset="2 Dell PowerEdge R730 servers working, 2 Cisco network switches, and 1 UPS with 100 AH battery">Server Rack</button>
-          <button type="button" class="preset-btn" data-preset="3 split ACs of 1.5 ton, 2 front load washing machines, and 1 single door fridge">Facility Appliances</button>
-        </div>
-
-        <div style="margin-top:10px;">
-          <textarea id="desc" rows="3" maxlength="1000" placeholder="Or describe your inventory in plain words: e.g. '3 split ACs of 1.5 ton, 10 working Dell Latitude 5420 laptops (under 3 yrs), 4 broken monitors'"></textarea>
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;gap:10px;flex-wrap:wrap;">
-            <span id="char-count" class="mut">0 / 1000 characters</span>
-            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-              <span id="status" class="mut"></span>
-              <button id="go" type="button" disabled>
-                <span id="go-spin" class="spinner hidden"></span>
-                <span id="go-text">Get Instant Quote</span>
-              </button>
-            </div>
-          </div>
-        </div>
+      <div id="topbar-rfq-actions" class="topbar-actions">
+        <a href="/api/deals/demo/sample.xlsx" class="btn ghost sm">Sample XLSX</a>
+        <button type="button" id="btn-load-demo" class="sec sm">Load sample</button>
+        <button type="button" id="btn-upload-rfq" class="sm">Upload RFQ</button>
+        <input id="rfq-file" type="file" accept=".xlsx,.xlsm,.csv" class="hidden">
       </div>
+    </header>
 
-      <aside class="trust-panel">
-        <h3>How Reway Prices Your Lot</h3>
-        <div class="mut">Transparent, auditable valuation with zero AI guesswork on numbers.</div>
-        <div class="trust-list">
-          <div class="trust-item">
-            <span class="trust-num">1</span>
-            <div>
-              <b>60-Item Master Rate Card Floor</b>
-              <span>Every item starts with Reway's best consolidated payout across 8 Indian recycler schedules—never lower.</span>
-            </div>
-          </div>
-          <div class="trust-item">
-            <span class="trust-num">2</span>
-            <div>
-              <b>Live India Second-Hand Market</b>
-              <span>Working devices check live INR listings (exact model or age-banded device type) with clickable source links.</span>
-            </div>
-          </div>
-          <div class="trust-item">
-            <span class="trust-num">3</span>
-            <div>
-              <b>Privacy &amp; Compliance Built-In</b>
-              <span>Photos are analysed in RAM and discarded. Quotes include CPCB E-Waste Rules 2022 &amp; NIST SP 800-88 wipe logs.</span>
-            </div>
-          </div>
-        </div>
-      </aside>
-    </div>
-  </section>
+    <main class="content">
+      <div id="rfq-status" class="mut" style="margin-bottom:8px;"></div>
 
-  <!-- RESULT WORKSPACE -->
-  <div id="result" class="hidden">
-    <!-- STAGE 2: EXECUTIVE KPI COMMAND CENTER -->
-    <section class="card">
-      <div class="offer-hero">
-        <div>
-          <div class="eyebrow">Indicative Payout Estimate (India)</div>
-          <div id="hero-offer" class="amount num">--</div>
-          <div class="offer-meta">
-            <button type="button" id="copy-ref" class="ref-chip" title="Copy Quote Reference">Ref: <span id="hero-ref">--</span></button>
-            <button type="button" id="copy-link" class="ref-chip" title="Copy shareable quote link">Copy Link</button>
-            <span id="hero-fx"></span>
-            <span id="hero-det"></span>
-          </div>
-        </div>
-        <div class="offer-actions">
-          <a id="pdf" class="btn btn-light" href="#">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
-            Download PDF Report
-          </a>
-          <a href="#sec-lead" class="btn btn-ghost-light">Book Pickup &rarr;</a>
-        </div>
-      </div>
-
-      <div class="route-mix">
-        <div style="display:flex;justify-content:space-between;align-items:center;font-size:12.5px;">
-          <b>Inventory Disposition Mix</b>
-          <span id="route-summary" class="mut"></span>
-        </div>
-        <div id="route-bar" class="route-bar"></div>
-        <div id="route-legend" class="route-legend"></div>
-      </div>
-
-      <div id="kpis" class="kpis"></div>
-      <div id="understood"></div>
-      <div id="warnings"></div>
-    </section>
-
-    <!-- STAGE 3: SPLIT-PANE WORKBENCH (CHAT + EDITABLE TABLE) -->
-    <section id="sec-workbench" class="card">
-      <div class="card-head">
-        <div class="card-title">
-          <div class="icon-box" aria-hidden="true">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
-          </div>
+      <!-- VIEW: OVERVIEW (HOME PAGE) -->
+      <div id="view-overview" class="view-pane">
+        <div class="ov-welcome">
           <div>
-            <h2>2. Confirm &amp; Refine Inventory</h2>
-            <div class="mut">Set <b>Powers on? = Yes</b> and <b>Age</b> for working units to unlock live second-hand market offers above the rate card.</div>
+            <h2>Bid-to-Compliance ITAD Operations</h2>
+            <p>Price multi-site Excel tenders with Indian resale benchmarks and CPCB EPR credits, reconcile serialized data wipes and weighbridge slips, and issue verifiable DPDP and BRSR certificates.</p>
+          </div>
+          <div class="ov-actions">
+            <button type="button" class="btn" data-jump="desk">Open deal desk</button>
+            <button type="button" class="btn sec" data-jump="quick">Quick lot quote</button>
           </div>
         </div>
-        <span id="dirty-pill" class="tag amb hidden">Unsaved table edits</span>
-      </div>
 
-      <div class="workbench-grid">
-        <!-- Left: Conversational Assistant -->
-        <div class="chat-panel">
-          <div class="chat-head">
-            <div>
-              <b style="font-size:13.5px;">AI Intake Assistant</b>
-              <div class="mut" style="font-size:11.5px;">Persistent quote memory &bull; Never sets prices</div>
+        <div id="ov-kpis" class="kpi-hero-grid"></div>
+
+        <div class="launcher-grid">
+          <button type="button" class="launch-card" data-jump="desk">
+            <div class="launch-card-top">
+              <b>Deal desk</b>
+              <span class="stat-icon blue" style="width:26px;height:26px;" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+              </span>
             </div>
-            <span class="tag">LangGraph</span>
-          </div>
-          <div id="chat-thread" class="chat-thread">
-            <div class="bubble bot">Tell me any corrections in plain English or Hinglish — e.g. "only 1 monitor, the other is a laptop" or "all 3 laptops work and are Dell Latitude 5420".</div>
-          </div>
-          <div id="quick-chips" class="quick-chips"></div>
-          <div id="confirmbox"></div>
-          <div class="chat-compose">
-            <input id="chatmsg" maxlength="1000" placeholder="Type a correction or update...">
-            <button id="chatsend" type="button" style="white-space:nowrap;">Send</button>
-          </div>
+            <span>Score messy Excel RFQs across pickup sites, EPR bands, and downside shocks.</span>
+            <div class="launch-arrow">Open deals &rarr;</div>
+          </button>
+          <button type="button" class="launch-card" data-jump="audit">
+            <div class="launch-card-top">
+              <b>Compliance vault</b>
+              <span class="stat-icon" style="width:26px;height:26px;" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+              </span>
+            </div>
+            <span>Match wipe CSVs and weighbridge slips to issue QR-verifiable certificates.</span>
+            <div class="launch-arrow">Open compliance &rarr;</div>
+          </button>
+          <button type="button" class="launch-card" data-jump="actuals">
+            <div class="launch-card-top">
+              <b>Actuals &amp; variance</b>
+              <span class="stat-icon amber" style="width:26px;height:26px;" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+              </span>
+            </div>
+            <span>Compare realized sales, freight, and wipe bills against every original bid.</span>
+            <div class="launch-arrow">Open actuals &rarr;</div>
+          </button>
+          <button type="button" class="launch-card" data-jump="quick">
+            <div class="launch-card-top">
+              <b>Quick lot quote</b>
+              <span class="stat-icon slate" style="width:26px;height:26px;" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3-3L6 21"/></svg>
+              </span>
+            </div>
+            <span>Estimate smaller walk-in lots from photos or a short itemized description.</span>
+            <div class="launch-arrow">Start quote &rarr;</div>
+          </button>
         </div>
 
-        <!-- Right: Editable Line Items Table -->
-        <div>
+        <div class="grid-wide">
+          <section class="card">
+            <div class="card-head">
+              <div>
+                <h2>Active tender economics</h2>
+                <span id="ov-wf-sub" class="mut">Share of total recovery &amp; EPR value</span>
+              </div>
+              <button type="button" class="btn ghost sm" data-jump="desk">Inspect lines &rarr;</button>
+            </div>
+            <div id="ov-waterfall"></div>
+          </section>
+          <section class="card">
+            <div class="card-head">
+              <div>
+                <h2>Pickup weight by site</h2>
+                <span class="mut">Routed to Rajender Nagar HQ, New Delhi</span>
+              </div>
+              <span id="ov-sites-meta" class="tag slate"></span>
+            </div>
+            <div id="ov-site-bars"></div>
+          </section>
+        </div>
+
+        <div class="grid-wide">
+          <section class="card">
+            <div class="card-head">
+              <h2>Recent deals</h2>
+              <button type="button" class="btn sec sm" id="ov-upload-btn">Upload RFQ</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Reference</th><th>Tender</th><th class="tr">Units</th><th class="tr">Weight</th><th class="tr">Selected bid</th><th>Status</th></tr></thead>
+                <tbody id="ov-deals-body"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-head">
+              <h2>Master rate card floor</h2>
+              <span id="ov-rc-count" class="tag slate">0 items</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Item</th><th>Basis</th><th class="tr">Floor (₹)</th></tr></thead>
+                <tbody id="ov-rc-body"></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <h2>CPCB EPR schedules (₹/kg)</h2>
+              <span class="mut">Rule 15(9) / G.S.R. 164(E) 30%–100% environmental compensation band · Editable in Settings</span>
+            </div>
+          </div>
           <div class="table-wrap">
             <table>
-              <thead>
-                <tr>
-                  <th>Category</th>
-                  <th>Qty</th>
-                  <th>Powers on?</th>
-                  <th>Model / Variant</th>
-                  <th>Age</th>
-                  <th>Offer &amp; Market Proof</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody id="rows"></tbody>
+              <thead><tr><th>Schedule</th><th>Group</th><th>Coverage</th><th>Position in band</th><th class="tr">Floor</th><th class="tr">Active</th><th class="tr">Ceiling</th></tr></thead>
+              <tbody id="ov-epr-body"></tbody>
             </table>
           </div>
-          <div class="table-toolbar">
-            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-              <button type="button" class="sec" id="add">+ Add Item</button>
-              <button type="button" id="recalc">
-                <span id="recalc-spin" class="spinner hidden"></span>
-                <span id="recalc-text">Update Offer</span>
-              </button>
-              <span id="recalcmsg" class="mut"></span>
-            </div>
-            <span id="ocr-toast" class="mut"></span>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- STAGE 4: ESG IMPACT & INDIA COMPLIANCE -->
-    <section id="sec-impact" class="grid2">
-      <div class="card">
-        <div class="card-head">
-          <div class="card-title">
-            <div class="icon-box" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/></svg>
-            </div>
-            <div>
-              <h2>3. Environmental Impact</h2>
-              <div class="mut">Conservative CO2e range &amp; recoverable materials</div>
-            </div>
-          </div>
-        </div>
-        <div id="co2head"></div>
-        <div id="co2bars" class="co2-bars"></div>
-        <h3 style="margin-top:16px;">Recoverable Metals (Estimated)</h3>
-        <div id="metals" class="metals-grid"></div>
-        <details style="margin-top:14px;">
-          <summary style="cursor:pointer;color:var(--brand);font-weight:600;font-size:13px;">Methodology &amp; Sourced Factors</summary>
-          <ul id="co2src" class="mut" style="padding-left:18px;margin-top:8px;"></ul>
-        </details>
+        </section>
       </div>
 
-      <div class="card">
-        <div class="card-head">
-          <div class="card-title">
-            <div class="icon-box" aria-hidden="true">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
-            </div>
-            <div>
-              <h2>India Regulatory Compliance</h2>
-              <div class="mut" id="compsum">Triggered obligations &amp; evidence</div>
-            </div>
-          </div>
-        </div>
-        <div class="filter-tabs" id="comp-filters">
-          <button type="button" class="filter-tab on" data-filter="all">All Rules</button>
-          <button type="button" class="filter-tab" data-filter="verified">Source Checked</button>
-          <button type="button" class="filter-tab" data-filter="confirm">Confirm with Counsel</button>
-        </div>
-        <div id="obls"></div>
-        <details style="margin-top:12px;" open>
-          <summary style="cursor:pointer;color:var(--brand);font-weight:600;font-size:13px;">7-Step Chain of Custody &amp; Sanitization</summary>
-          <ol id="custody" class="timeline"></ol>
-        </details>
-      </div>
-    </section>
+      <!-- VIEW: DEALS -->
+      <div id="view-desk" class="view-pane hidden">
+        <div id="deals-list" class="deals-strip"></div>
 
-    <!-- STAGE 5: BOOK PICKUP -->
-    <section id="sec-lead" class="card">
-      <div class="card-head">
-        <div class="card-title">
-          <div class="icon-box" aria-hidden="true">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>
+        <section id="deal-empty" class="card empty-state hidden">
+          <h2>Open a corporate tender</h2>
+          <p>Upload an Excel or CSV asset register to compute net buyback bids, EPR credits, multi-site freight, and downside sensitivity.</p>
+          <div class="empty-actions">
+            <button type="button" id="btn-load-demo-empty">Load sample (120 assets)</button>
+            <button type="button" id="btn-upload-rfq-empty" class="sec">Upload .xlsx / .csv</button>
           </div>
-          <div>
-            <h2>4. Book Pickup &amp; Intake Inspection</h2>
-            <div class="mut">Send your itemized quote to Reway's intake team to schedule serialized pickup.</div>
-          </div>
-        </div>
-      </div>
+        </section>
 
-      <div class="lead-grid">
-        <div>
-          <!-- Pickup Logistics Calculator -->
-          <div class="trust-panel" style="margin-bottom:14px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+        <div id="deal-workspace" class="hidden">
+          <section class="card">
+            <div id="d-deal-heading" class="deal-header-meta"></div>
+            <div class="summary-band">
               <div>
-                <b style="font-size:13.5px;">Pickup Transport Estimator (Porter NCR / Surface PTL)</b>
-                <div class="mut" style="font-size:12px;">Destination: <b>Reway HQ — Rajender Nagar, New Delhi (110060)</b></div>
+                <div class="summary-label">Selected bid offer (ex-GST)</div>
+                <div id="d-bid-val" class="summary-amount num">--</div>
+                <div class="summary-sub">
+                  <span id="d-profit"></span>
+                  <span>·</span>
+                  <span id="d-meta"></span>
+                </div>
+              </div>
+              <div class="summary-actions">
+                <a id="exp-xlsx" class="btn sec sm" href="#">Bid XLSX</a>
+                <a id="exp-prop" class="btn sec sm" href="#">Proposal PDF</a>
+                <a id="exp-memo" class="btn ghost sm" href="#">Internal Memo</a>
+                <button type="button" id="btn-go-audit" class="sm">Compliance &rarr;</button>
+              </div>
+            </div>
+
+            <div class="tier-cards" role="radiogroup" aria-label="Bid strategy tier">
+              <button type="button" id="tier-agg" class="tier-card" data-tier="aggressive">
+                <div class="tier-card-top"><span>Aggressive</span><span>10% margin</span></div>
+                <div class="tier-card-val num" data-val>--</div>
+                <div class="tier-card-sub" data-sub>Higher win chance</div>
+              </button>
+              <button type="button" id="tier-tgt" class="tier-card on" data-tier="target">
+                <div class="tier-card-top"><span>Target</span><span>22% margin</span></div>
+                <div class="tier-card-val num" data-val>--</div>
+                <div class="tier-card-sub" data-sub>Balanced risk &amp; win rate</div>
+              </button>
+              <button type="button" id="tier-safe" class="tier-card" data-tier="safe">
+                <div class="tier-card-top"><span>Safe</span><span>32% margin</span></div>
+                <div class="tier-card-val num" data-val>--</div>
+                <div class="tier-card-sub" data-sub>Protected downside</div>
+              </button>
+            </div>
+
+            <div class="controls-row">
+              <label class="ctrl-group" style="cursor:pointer;">
+                <input id="d-epr-toggle" type="checkbox" style="width:auto;" checked>
+                <span>Include EPR credits</span>
+              </label>
+              <label class="ctrl-group">
+                <span>EPR band</span>
+                <select id="d-epr-mode" style="width:auto;padding:5px 8px;font-size:12px;">
+                  <option value="active">Active</option>
+                  <option value="floor">Floor</option>
+                  <option value="market">Market</option>
+                  <option value="ceiling">Ceiling</option>
+                </select>
+              </label>
+              <label class="ctrl-group">
+                <span>Sanitization</span>
+                <select id="d-wipe-mode" style="width:auto;padding:5px 8px;font-size:12px;">
+                  <option value="offsite">Off-site wipe</option>
+                  <option value="onsite">On-site wipe</option>
+                  <option value="shred">Physical shred</option>
+                  <option value="none">No wipe</option>
+                </select>
+              </label>
+              <label class="ctrl-group" style="margin-left:auto;">
+                <span>Deal status</span>
+                <select id="d-status-sel" style="width:auto;padding:5px 8px;font-size:12px;">
+                  <option value="draft">Draft</option>
+                  <option value="quoted">Quoted</option>
+                  <option value="won">Won</option>
+                  <option value="in_intake">In intake</option>
+                  <option value="closed">Closed</option>
+                  <option value="lost">Lost</option>
+                </select>
+              </label>
+            </div>
+
+            <div id="d-kpis" class="kpis"></div>
+            <div id="d-warnings"></div>
+          </section>
+
+          <div class="grid2">
+            <section class="card">
+              <div class="card-head">
+                <div>
+                  <h2>Downside sensitivity</h2>
+                  <span class="mut">Projected net profit if you win at the selected bid</span>
+                </div>
+              </div>
+              <div id="d-stress"></div>
+            </section>
+            <section class="card">
+              <div class="card-head">
+                <div>
+                  <h2>Freight by pickup site</h2>
+                  <span class="mut">Estimated transport to Rajender Nagar HQ</span>
+                </div>
+                <a id="exp-brsr" class="btn ghost sm" href="#">BRSR CSV</a>
+              </div>
+              <div id="d-sites"></div>
+            </section>
+          </div>
+
+          <section class="card">
+            <div class="card-head">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <h2>Tender line items</h2>
+                <span id="d-lines-dirty" class="tag amb hidden">Unsaved edits</span>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <span id="d-lines-msg" class="mut"></span>
+                <button type="button" id="btn-save-lines" class="sec sm">Save &amp; reprice</button>
+              </div>
+            </div>
+            <div class="toolbar-inline">
+              <input id="d-lines-search" type="search" class="search-input" placeholder="Search model, category, or site…">
+              <div class="filter-tabs" id="d-lines-filters">
+                <button type="button" class="filter-tab on" data-lf="all">All</button>
+                <button type="button" class="filter-tab" data-lf="flagged">Flagged</button>
+                <button type="button" class="filter-tab" data-lf="wide_market_spread">Wide spread</button>
+                <button type="button" class="filter-tab" data-lf="bios_lock_risk">BIOS lock</button>
+                <button type="button" class="filter-tab" data-lf="review_required">Unmapped</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="table-clean">
+                <thead>
+                  <tr>
+                    <th style="min-width:230px;">Asset &amp; model</th>
+                    <th style="min-width:132px;">Site</th>
+                    <th style="width:72px;" class="tr">Qty</th>
+                    <th style="min-width:116px;">Status &amp; age</th>
+                    <th class="tr" style="min-width:116px;">Gross / EPR</th>
+                    <th class="tr" style="min-width:170px;">Costs</th>
+                    <th class="tr" style="min-width:144px;">Bid / unit &amp; flags</th>
+                  </tr>
+                </thead>
+                <tbody id="d-lines"></tbody>
+                <tfoot id="d-lines-foot" class="table-foot"></tfoot>
+              </table>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <!-- VIEW: COMPLIANCE -->
+      <div id="view-audit" class="view-pane hidden">
+        <section class="card empty-state hidden" id="audit-empty">
+          <h2>No deal selected</h2>
+          <p>Select a deal to reconcile serial numbers, upload wipe logs, record weighbridge slips, and issue QR-verifiable certificates.</p>
+          <div class="empty-actions">
+            <button type="button" class="btn sec sm" id="btn-audit-go-desk">Go to Deals</button>
+          </div>
+        </section>
+
+        <div id="audit-body">
+          <section class="card">
+            <div class="card-head">
+              <div>
+                <h2>Sanitization &amp; weight reconciliation</h2>
+                <span class="mut">Cross-checks asset serials, wipe logs, and weighbridge net weight</span>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button type="button" id="btn-run-sample-wipe" class="sec sm">Load sample wipe</button>
+                <a id="exp-wipe-sample" class="btn ghost sm" href="#">Template CSV</a>
+                <button type="button" id="btn-wipe-upload" class="sm">Upload wipe CSV</button>
+                <input id="wipe-file" type="file" accept=".csv" class="hidden">
+              </div>
+            </div>
+            <div id="aud-msg" class="mut" style="margin-bottom:8px;"></div>
+            <div id="aud-kpis" class="kpis"></div>
+            <div id="aud-recon-meter" class="recon-meter"></div>
+            <div id="aud-alerts"></div>
+          </section>
+
+          <div class="grid2">
+            <section class="card">
+              <div class="card-head">
+                <div>
+                  <h2>Weighbridge slips</h2>
+                  <span class="mut">Net weight auto-calculates from gross minus tare</span>
+                </div>
+                <div>
+                  <button type="button" id="btn-wb-ocr" class="sec sm">Scan slip photo</button>
+                  <input id="wb-file" type="file" accept="image/*" class="hidden">
+                </div>
+              </div>
+              <div id="wb-ocr-msg" class="mut" style="margin-bottom:8px;"></div>
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="wb-site">Pickup site</label>
+                  <input id="wb-site" placeholder="e.g. Gurugram Cyber City">
+                </div>
+                <div class="field">
+                  <label for="wb-slip">Slip / RST number</label>
+                  <input id="wb-slip" placeholder="e.g. WB-2041">
+                </div>
+              </div>
+              <div class="form-grid-3">
+                <div class="field">
+                  <label for="wb-gross">Gross (kg)</label>
+                  <input id="wb-gross" type="number" step="0.1" min="0" placeholder="1420">
+                </div>
+                <div class="field">
+                  <label for="wb-tare">Tare (kg)</label>
+                  <input id="wb-tare" type="number" step="0.1" min="0" placeholder="890">
+                </div>
+                <div class="field">
+                  <label for="wb-net">Net (kg)</label>
+                  <input id="wb-net" type="number" step="0.1" min="0" placeholder="Auto = 530">
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <button type="button" id="btn-wb-add" class="sm">Save slip</button>
+                <span id="wb-net-hint" class="mut" style="font-size:12px;"></span>
+              </div>
+              <div id="wb-slips" style="margin-top:12px;"></div>
+            </section>
+
+            <section class="card">
+              <div class="card-head">
+                <div>
+                  <h2>Issue certificates</h2>
+                  <span class="mut">SHA-256 hashed PDFs with redacted public QR verification</span>
+                </div>
+              </div>
+              <div class="cert-cards">
+                <button type="button" class="cert-btn" data-issue-cert="dpdp_cod">
+                  <b>DPDP CoD</b>
+                  <span>Data destruction certificate tied to serial wipe count</span>
+                </button>
+                <button type="button" class="cert-btn" data-issue-cert="recycling_cert">
+                  <b>Form-6</b>
+                  <span>Authorized recycling manifest with net weight</span>
+                </button>
+                <button type="button" class="cert-btn" data-issue-cert="brsr_pack">
+                  <b>BRSR Pack</b>
+                  <span>ESG landfill &amp; CO2e disclosure scaled to slip weight</span>
+                </button>
+              </div>
+              <div id="aud-certs"></div>
+            </section>
+          </div>
+
+          <section class="card">
+            <div class="card-head">
+              <div>
+                <h2>Serialized asset ledger</h2>
+                <span class="mut">Track pickup, wipe report, or physical shredding per device</span>
+              </div>
+              <div class="filter-tabs" id="asset-filters">
+                <button type="button" class="filter-tab on" data-af="">All</button>
+                <button type="button" class="filter-tab" data-af="pending_wipe">Pending</button>
+                <button type="button" class="filter-tab" data-af="wiped">Wiped</button>
+                <button type="button" class="filter-tab" data-af="shredded">Shredded</button>
+              </div>
+            </div>
+            <div class="form-grid-asset">
+              <div class="field">
+                <label for="as-serial">Asset serial</label>
+                <input id="as-serial" placeholder="e.g. DL5420-001">
+              </div>
+              <div class="field">
+                <label for="as-drive">Drive serial</label>
+                <input id="as-drive" placeholder="Optional SSD/HDD ID">
+              </div>
+              <div class="field">
+                <label for="as-cat">Category</label>
+                <select id="as-cat"></select>
+              </div>
+              <div class="field">
+                <label for="as-site">Site</label>
+                <input id="as-site" placeholder="New Delhi">
+              </div>
+              <div class="field">
+                <label for="as-status">Status</label>
+                <select id="as-status">
+                  <option value="picked_up">Picked up</option>
+                  <option value="weighed">Weighed</option>
+                  <option value="missing">Missing</option>
+                  <option value="wiped">Wiped</option>
+                  <option value="shredded">Shredded</option>
+                </select>
+              </div>
+              <button type="button" id="btn-as-add" class="sec sm" style="height:35px;">Add / update</button>
+            </div>
+            <div class="toolbar-inline">
+              <input id="as-search" type="search" class="search-input" placeholder="Search serial, drive, site, or category…">
+              <span id="as-count-label" class="mut"></span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Serial</th><th>Drive</th><th>Category</th><th>Site</th><th>Status</th><th>Wipe / shred ref</th><th></th></tr></thead>
+                <tbody id="aud-assets"></tbody>
+              </table>
+            </div>
+            <div id="aud-pager" class="pager"></div>
+          </section>
+        </div>
+      </div>
+
+      <!-- VIEW: ACTUALS -->
+      <div id="view-actuals" class="view-pane hidden">
+        <div class="grid-wide">
+          <section class="card">
+            <div class="card-head">
+              <div>
+                <h2>Bid-vs-actual variance</h2>
+                <span class="mut">Flags categories off by ±10% or more to sharpen future bids</span>
+              </div>
+              <div class="filter-tabs" id="cal-scope">
+                <button type="button" class="filter-tab on" data-scope="deal">This deal</button>
+                <button type="button" class="filter-tab" data-scope="all">All deals</button>
+              </div>
+            </div>
+            <div id="act-kpis" class="kpis"></div>
+            <div id="act-sugg"></div>
+          </section>
+
+          <section class="card">
+            <div class="card-head">
+              <h2>Category comparison</h2>
+              <span class="mut">Bid baseline vs net realized</span>
+            </div>
+            <div id="act-bars"></div>
+          </section>
+        </div>
+
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <h2>Record settlement</h2>
+              <span class="mut">Enter realized resale/scrap proceeds less freight and sanitization bills</span>
+            </div>
+            <span id="act-preview" class="tag slate num">Net actual: ₹0</span>
+          </div>
+          <div class="form-grid-3">
+            <div class="field">
+              <label for="act-cat">Category</label>
+              <select id="act-cat"></select>
+            </div>
+            <div class="field">
+              <label for="act-qty">Actual qty (units)</label>
+              <input id="act-qty" type="number" min="0" placeholder="e.g. 25">
+            </div>
+            <div class="field">
+              <label for="act-kg">Actual weight (kg)</label>
+              <input id="act-kg" type="number" step="0.1" min="0" placeholder="e.g. 62.5">
+            </div>
+          </div>
+          <div class="form-grid-3">
+            <div class="field">
+              <label for="act-rev">Gross realized (₹)</label>
+              <input id="act-rev" type="number" step="1" placeholder="e.g. 680000">
+            </div>
+            <div class="field">
+              <label for="act-log">Actual freight paid (₹)</label>
+              <input id="act-log" type="number" step="1" placeholder="e.g. 2800">
+            </div>
+            <div class="field">
+              <label for="act-wipe">Actual wipe / shred cost (₹)</label>
+              <input id="act-wipe" type="number" step="1" placeholder="e.g. 4500">
+            </div>
+          </div>
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+            <button type="button" id="btn-act-save" class="sm">Save settlement</button>
+            <span id="act-msg" class="mut"></span>
+          </div>
+          <div class="table-wrap" style="margin-top:14px;">
+            <table>
+              <thead><tr><th>Category</th><th class="tr">Qty (act / est)</th><th class="tr">Weight kg (act / est)</th><th class="tr">Bid total</th><th class="tr">Net actual</th><th class="tr">Variance</th></tr></thead>
+              <tbody id="act-rows"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <!-- VIEW: QUICK QUOTE -->
+      <div id="view-quick" class="view-pane hidden">
+        <section class="card">
+          <input id="region" type="hidden" value="IN">
+          <div class="grid2" style="align-items:start;">
+            <div>
+              <h3 style="margin-bottom:6px;">1. Upload equipment photos</h3>
+              <div id="drop" class="dropzone" tabindex="0" role="button">
+                <strong>Drop photos or click to browse</strong>
+                <span>JPG, PNG, WEBP · up to 12 photos · 10 MB max each</span>
+              </div>
+              <input id="file" type="file" accept="image/*" multiple class="hidden">
+              <div id="thumbs" class="thumb-grid"></div>
+            </div>
+            <div>
+              <h3 style="margin-bottom:6px;">2. Or describe the lot</h3>
+              <div class="preset-row">
+                <button type="button" class="preset-btn" data-preset="10 Dell Latitude 5420 laptops that work, 8 LCD monitors, and 10 keyboards">Office IT</button>
+                <button type="button" class="preset-btn" data-preset="2 Dell PowerEdge R730 servers working, 2 Cisco network switches, and 1 UPS with 100 AH battery">Server rack</button>
+                <button type="button" class="preset-btn" data-preset="3 split ACs of 1.5 ton, 2 front load washing machines, and 1 single door fridge">Appliances</button>
+              </div>
+              <textarea id="desc" rows="4" maxlength="1000" placeholder="List items, qty, working status, model, or age (e.g. 5 Dell Latitude 5420 laptops working, 2 yrs old)"></textarea>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;gap:8px;">
+                <span id="char-count" class="mut">0 / 1000</span>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <span id="status" class="mut"></span>
+                  <button id="go" type="button" disabled>
+                    <span id="go-spin" class="spinner hidden"></span>
+                    <span id="go-text">Get quote</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div id="result" class="hidden">
+          <section class="card">
+            <div id="d-deal-heading" class="deal-header-meta"></div>
+            <div class="summary-band">
+              <div>
+                <div class="summary-label">Estimated payout (India · INR)</div>
+                <div id="hero-offer" class="summary-amount num">--</div>
+                <div class="summary-sub">
+                  <button type="button" id="copy-ref" class="ghost sm" style="padding:2px 7px;">Ref: --</button>
+                  <button type="button" id="copy-link" class="ghost sm" style="padding:2px 7px;">Copy link</button>
+                  <span id="hero-fx"></span>
+                  <span id="hero-det" class="hidden"></span>
+                </div>
+              </div>
+              <div class="summary-actions">
+                <a id="pdf" class="btn sec sm" href="#">Download PDF</a>
+              </div>
+            </div>
+            <div id="route-summary" class="mut"></div>
+            <div id="route-bar" class="route-bar"></div>
+            <div id="route-legend" class="route-legend"></div>
+            <div id="kpis" class="kpis"></div>
+            <div id="understood"></div>
+            <div id="warnings"></div>
+          </section>
+
+          <section class="card">
+            <div class="card-head">
+              <div>
+                <h2>Inventory &amp; unit pricing</h2>
+                <span class="mut">Confirm working status, add model or label photo, and pick age to narrow the offer</span>
+              </div>
+              <span id="dirty-pill" class="tag amb hidden">Unsaved edits</span>
+            </div>
+
+            <div class="text-update-bar">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap;">
+                <b style="font-size:12.5px;">Text update</b>
+                <div id="quick-chips" class="quick-chips" style="margin:0;"></div>
+              </div>
+              <div id="chat-thread" class="msg-thread">
+                <div class="msg-item sys">Enter corrections in plain text (e.g. "2 laptops work, remove keyboards").</div>
+              </div>
+              <div id="confirmbox"></div>
+              <div class="msg-compose">
+                <input id="chatmsg" maxlength="1000" placeholder="Type an update and press Enter...">
+                <button id="chatsend" type="button" class="sm">Send</button>
+              </div>
+            </div>
+
+            <div class="table-wrap">
+              <table class="table-clean">
+                <thead>
+                  <tr>
+                    <th style="min-width:180px;">Category</th>
+                    <th style="width:88px;">Qty</th>
+                    <th style="min-width:114px;">Powers on?</th>
+                    <th style="min-width:205px;">Model / label photo</th>
+                    <th style="min-width:130px;">Age</th>
+                    <th style="min-width:225px;">Offer &amp; proof</th>
+                    <th style="width:76px;"></th>
+                  </tr>
+                </thead>
+                <tbody id="rows"></tbody>
+                <tfoot id="rows-foot" class="table-foot"></tfoot>
+              </table>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;flex-wrap:wrap;gap:8px;">
+              <div style="display:flex;gap:8px;align-items:center;">
+                <button type="button" class="sec sm" id="add">+ Add item</button>
+                <button type="button" id="recalc" class="sm">
+                  <span id="recalc-spin" class="spinner hidden"></span>
+                  <span id="recalc-text">Update offer</span>
+                </button>
+                <span id="recalcmsg" class="mut"></span>
+              </div>
+              <span id="ocr-toast" class="mut"></span>
+            </div>
+          </section>
+
+          <div class="grid2">
+            <section class="card">
+              <div class="card-head"><h2>Environmental impact</h2></div>
+              <div id="co2head"></div>
+              <div id="co2bars" class="co2-bars"></div>
+              <h3 style="margin-top:12px;">Recoverable metals</h3>
+              <div class="mut" style="font-size:11.5px;margin-top:-4px;margin-bottom:6px;">Estimated mass in scrap · CO2e totals include Au, Cu, Al, Fe only</div>
+              <div id="metals" class="metals-grid"></div>
+              <details style="margin-top:10px;">
+                <summary class="mut" style="cursor:pointer;">Factor sources</summary>
+                <ul id="co2src" class="mut" style="padding-left:16px;margin-top:6px;"></ul>
+              </details>
+            </section>
+            <section class="card">
+              <div class="card-head">
+                <h2>India compliance checklist</h2>
+                <div class="filter-tabs" id="comp-filters">
+                  <button type="button" class="filter-tab on" data-filter="all">All</button>
+                  <button type="button" class="filter-tab" data-filter="verified">Verified</button>
+                  <button type="button" class="filter-tab" data-filter="confirm">Confirm</button>
+                </div>
+              </div>
+              <div id="compsum" class="mut" style="margin-bottom:8px;"></div>
+              <div id="obls"></div>
+              <details style="margin-top:10px;">
+                <summary class="mut" style="cursor:pointer;">Chain of custody</summary>
+                <ol id="custody" class="timeline"></ol>
+              </details>
+            </section>
+          </div>
+
+          <section class="card" id="sec-lead">
+            <div class="card-head">
+              <div>
+                <h2>Book pickup &amp; transport estimate</h2>
+                <span class="mut">Destination: Reway HQ — Rajender Nagar, New Delhi (110060)</span>
               </div>
               <span id="log-weight-badge" class="tag slate num">-- kg lot</span>
             </div>
-            <div class="row" style="margin-top:10px;grid-template-columns:1.6fr 0.7fr;">
-              <input id="log-loc" placeholder="Pickup locality, city, or PIN (e.g. Cyber City Gurugram, Noida Sector 62, 110019)">
-              <input id="log-km" type="number" min="0.5" max="4000" step="0.5" placeholder="Road km (auto)">
-            </div>
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:4px;">
-              <label style="display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted);cursor:pointer;">
-                <input id="log-loader" type="checkbox" style="width:auto;">
-                Add loading helper (+₹300 / ₹600)
-              </label>
-              <button type="button" id="log-btn" class="sec sm">Calculate Pickup Cost</button>
-            </div>
-            <div id="log-result" class="hidden" style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--line);"></div>
-            <div id="log-err" class="mut" style="margin-top:6px;color:var(--red);"></div>
-          </div>
+            <div class="grid-wide" style="align-items:start;">
+              <div>
+                <div style="display:grid;grid-template-columns:1.6fr 0.7fr auto;gap:10px;align-items:end;margin-bottom:8px;">
+                  <div class="field">
+                    <label for="log-loc">Pickup city, locality, or PIN</label>
+                    <input id="log-loc" placeholder="e.g. 122018 or Sector 62, Noida">
+                  </div>
+                  <div class="field">
+                    <label for="log-km">Road km (optional)</label>
+                    <input id="log-km" type="number" min="0.5" max="4000" step="0.5" placeholder="Auto">
+                  </div>
+                  <button type="button" id="log-btn" class="sec sm" style="height:35px;">Calculate freight</button>
+                </div>
+                <label class="ctrl-group" style="margin-bottom:10px;cursor:pointer;">
+                  <input id="log-loader" type="checkbox" style="width:auto;">
+                  <span>Include loading helper (NCR mini-truck)</span>
+                </label>
+                <div id="log-result" class="hidden" style="margin-bottom:10px;padding:11px 12px;background:var(--subtle);border:1px solid var(--line);border-radius:var(--r-sm);"></div>
+                <div id="log-err" class="mut" style="color:var(--red);margin-bottom:8px;"></div>
 
-          <div class="row">
-            <input id="l_name" placeholder="Your full name *">
-            <input id="l_email" placeholder="Work email *">
-          </div>
-          <div class="row">
-            <input id="l_company" placeholder="Company / Organization">
-            <input id="l_phone" placeholder="Phone number">
-          </div>
-          <textarea id="l_notes" rows="3" placeholder="Pickup city, address, preferred date/time, lift/dock access notes..."></textarea>
-          <div style="margin-top:12px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-            <button id="send" type="button">Request Pickup</button>
-            <span id="leadmsg" class="mut"></span>
-          </div>
-        </div>
-
-        <div class="summary-ticket" id="lead-ticket">
-          <h3>Pickup Summary Ticket</h3>
-          <div id="ticket-rows"></div>
-          <div class="mut" style="margin-top:10px;font-size:12px;">
-            Binding offer is finalized after physical inspection and weighbridge intake. Certificate of Recycling &amp; NIST SP 800-88 Data Destruction is issued post-processing.
-          </div>
+                <div class="form-grid-2">
+                  <div class="field">
+                    <label for="l_name">Contact name *</label>
+                    <input id="l_name" placeholder="Full name">
+                  </div>
+                  <div class="field">
+                    <label for="l_email">Work email *</label>
+                    <input id="l_email" type="email" placeholder="name@company.in">
+                  </div>
+                </div>
+                <div class="form-grid-2">
+                  <div class="field">
+                    <label for="l_company">Company / organization</label>
+                    <input id="l_company" placeholder="Company name">
+                  </div>
+                  <div class="field">
+                    <label for="l_phone">Phone number</label>
+                    <input id="l_phone" placeholder="+91 98XXXXXXXX">
+                  </div>
+                </div>
+                <div class="field" style="margin-bottom:10px;">
+                  <label for="l_notes">Address, pickup window &amp; dock notes</label>
+                  <textarea id="l_notes" rows="2" placeholder="Floor, lift availability, preferred date/time..."></textarea>
+                </div>
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                  <button id="send" type="button" class="sm">Request pickup</button>
+                  <span id="leadmsg" class="mut"></span>
+                </div>
+              </div>
+              <div style="background:var(--subtle);border:1px solid var(--line);border-radius:var(--r-sm);padding:15px;">
+                <h3 style="margin-bottom:8px;">Pickup summary</h3>
+                <div id="ticket-rows"></div>
+              </div>
+            </div>
+          </section>
         </div>
       </div>
-    </section>
+    </main>
   </div>
+</div>
 
-  <footer>
-    <span>Reway Instant Quote &bull; India ITAD &amp; E-Waste Valuation</span>
-    <span>Photos analysed in memory only &bull; Deterministic valuation engine</span>
-  </footer>
-</main>
+<!-- Detailed Page Info Modal -->
+<div id="info-modal" class="modal-backdrop center hidden" role="dialog" aria-modal="true" aria-labelledby="info-title">
+  <div class="info-modal">
+    <div class="info-modal-head">
+      <div>
+        <h2 id="info-title">How this page works</h2>
+        <p id="info-purpose"></p>
+      </div>
+      <button type="button" id="info-close" class="ghost sm">Close</button>
+    </div>
+    <div class="info-modal-body">
+      <div class="info-cols">
+        <div class="info-box">
+          <h4>What you do</h4>
+          <ol id="info-you"></ol>
+        </div>
+        <div class="info-box brand">
+          <h4>What Reway does</h4>
+          <ul id="info-reway"></ul>
+        </div>
+      </div>
+      <div>
+        <h4 style="margin:0 0 8px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.055em;color:var(--muted);">Controls, columns &amp; badges</h4>
+        <div id="info-glossary" class="info-glossary"></div>
+      </div>
+    </div>
+    <div class="info-modal-foot">
+      <span id="info-privacy" class="mut" style="font-size:12px;"></span>
+      <button type="button" id="info-next" class="sm hidden"></button>
+    </div>
+  </div>
+</div>
 
-<!-- Staff Ops Portal Drawer -->
-<div id="staff-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Reway Staff Portal">
+<!-- Settings / Staff Drawer -->
+<div id="staff-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Settings">
   <div class="drawer">
     <div class="drawer-head">
-      <div>
-        <h2 style="font-size:16px;">Reway Staff Operations Portal</h2>
-        <div class="mut" style="font-size:12px;">Authenticated with X-Admin-Token</div>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <b style="font-size:14.5px;">Settings</b>
+        <span id="admin-state-badge" class="tag slate dot">Read-only demo</span>
       </div>
       <button type="button" id="close-staff" class="ghost sm">Close</button>
     </div>
     <div class="drawer-body">
-      <div style="display:flex;gap:8px;">
-        <input id="admin-token" type="password" placeholder="Enter ADMIN_TOKEN">
-        <button type="button" id="admin-load" style="white-space:nowrap;">Connect</button>
+      <div class="field">
+        <label for="admin-token">Operations admin token</label>
+        <div style="display:flex;gap:8px;">
+          <input id="admin-token" type="password" placeholder="Enter ADMIN_TOKEN to unlock private deals &amp; edits">
+          <button type="button" id="admin-load" class="sm">Connect</button>
+        </div>
       </div>
       <div id="admin-status" class="mut"></div>
-      <div id="admin-panels" class="hidden" style="display:grid;gap:14px;">
-        <div class="trust-panel">
+      <div id="admin-panels" class="hidden" style="display:grid;gap:12px;">
+        <div class="drawer-section">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-            <b>Live Market Refresh Scheduler</b>
-            <button type="button" id="admin-refresh-btn" class="sec sm">Trigger Refresh</button>
+            <b style="font-size:13px;">Indian market refresh</b>
+            <button type="button" id="admin-refresh-btn" class="sec sm">Run now</button>
           </div>
           <div id="admin-market-info" class="mut" style="margin-top:6px;"></div>
         </div>
-        <div class="trust-panel">
-          <b>Recent Sales Leads</b>
-          <div id="admin-leads" style="margin-top:8px;display:grid;gap:8px;"></div>
+        <div class="drawer-section">
+          <b style="font-size:13px;">Master rate card</b>
+          <div id="admin-catalog-stats" class="mut" style="margin:6px 0;"></div>
+          <button type="button" id="admin-rc-xlsx-btn" class="sec sm">Import workbook (.xlsx)</button>
+          <input id="admin-rc-xlsx" type="file" accept=".xlsx" class="hidden">
         </div>
-        <div class="trust-panel">
-          <b>Master Rate Card &amp; Price Book</b>
-          <div id="admin-catalog-stats" class="mut" style="margin-top:6px;"></div>
+        <div class="drawer-section">
+          <b style="font-size:13px;">CPCB EPR schedules (₹/kg)</b>
+          <div id="admin-epr-list" style="margin-top:6px;"></div>
+        </div>
+        <div class="drawer-section">
+          <b style="font-size:13px;">Pickup leads</b>
+          <div id="admin-leads" style="margin-top:8px;display:grid;gap:6px;"></div>
         </div>
       </div>
     </div>
   </div>
 </div>
 
-<script src="/static/app.js?v=20261207a"></script>
+<script src="/static/app.js?v=20261227g"></script>
+<script src="/static/b2b.js?v=20261227g"></script>
 </body>
 </html>

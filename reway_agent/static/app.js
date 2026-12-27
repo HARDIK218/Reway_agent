@@ -16,11 +16,13 @@ const SYM = { INR: "₹", USD: "$", EUR: "€", GBP: "£" };
 let cur = { code: "INR", rate: 1 };
 
 const money = v => {
-  v *= cur.rate;
-  return (Math.round(v) < 0 ? "-" : "") + (SYM[cur.code] || cur.code + " ") +
-    Math.abs(Math.round(v)).toLocaleString(cur.code === "INR" ? "en-IN" : "en-US");
+  const scaled = Number(v || 0) * cur.rate;
+  const n = (scaled < 0 ? -1 : 1) * Math.round(Math.abs(scaled));
+  return (n < 0 ? "−" : "") + (SYM[cur.code] || cur.code + " ") +
+    Math.abs(n).toLocaleString(cur.code === "INR" ? "en-IN" : "en-US");
 };
-const range = (a, b) => Math.round(a * cur.rate) === Math.round(b * cur.rate) ? money(a) : money(a) + " to " + money(b);
+const range = (a, b) => Math.round(a * cur.rate) === Math.round(b * cur.rate) ? money(a) : money(a) + " – " + money(b);
+const plural = (n, s, p = s + "s") => `${Number(n).toLocaleString("en-IN")} ${Number(n) === 1 ? s : p}`;
 const kg = v => v >= 1000 ? (v / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 }) + " t" : Math.round(v).toLocaleString() + " kg";
 
 const ROUTE = {
@@ -54,20 +56,14 @@ function el(tag, props = {}, ...kids) {
   return e;
 }
 
-function step(n) {
-  [1, 2, 3, 4].forEach(i => {
-    const s = $("s" + i);
-    s.classList.toggle("on", i === n);
-    s.classList.toggle("done", i < n);
-  });
-}
+function step(_n) {}
 
 function setDirty(flag) {
   isDirty = flag;
   $("dirty-pill").classList.toggle("hidden", !flag);
   $("recalc").classList.toggle("pulse-dirty", flag);
   if (flag && $("recalcmsg").textContent === "Offer updated.") {
-    $("recalcmsg").textContent = "Edits pending — click Update Offer.";
+    $("recalcmsg").textContent = "Edits pending — click Update offer.";
   }
 }
 
@@ -89,14 +85,10 @@ fetch("/api/categories").then(r => r.json()).then(async d => {
 }).catch(() => {});
 
 fetch("/api/health").then(r => r.json()).then(h => {
-  $("chip-det").textContent = "Vision: " + (h.detector || "off");
-  $("chip-mkt").textContent = "Market: " + (h.lookup || "open");
-  $("chip-ocr").textContent = "OCR: " + (h.ocr || "off");
-  $("chip-llm").textContent = "Chat: " + (h.assistant || "off");
   $("health-led").classList.toggle("off", !h.ok);
 }).catch(() => {
   $("health-led").classList.add("off");
-  $("health-label").textContent = "India (INR) • Offline";
+  $("health-label").textContent = "Offline";
 });
 
 /* Stage 1: Photos, Presets & Intake */
@@ -136,7 +128,7 @@ function setFiles(list) {
 
 function updateGo() {
   $("go").disabled = !(files.length || $("desc").value.trim());
-  $("char-count").textContent = `${$("desc").value.length} / 1000 characters`;
+  $("char-count").textContent = `${$("desc").value.length} / 1000`;
 }
 
 $("drop").onclick = () => $("file").click();
@@ -157,8 +149,8 @@ document.querySelectorAll("[data-preset]").forEach(btn => {
 $("go").onclick = async () => {
   $("go").disabled = true;
   $("go-spin").classList.remove("hidden");
-  $("go-text").textContent = "Analysing...";
-  $("status").textContent = files.length ? "Inspecting photos & checking market..." : "Parsing description & pricing...";
+  $("go-text").textContent = "Pricing…";
+  $("status").textContent = "";
   const fd = new FormData();
   files.forEach(f => fd.append("files", f));
   fd.append("region", $("region").value);
@@ -169,7 +161,7 @@ $("go").onclick = async () => {
     if (!r.ok) throw new Error(j.detail || "Request failed");
     chatHistory = [];
     $("chat-thread").replaceChildren(
-      el("div", { className: "bubble bot", textContent: 'Tell me any changes in plain words (e.g. "half of the monitors work" or "the 3 laptops are Dell Latitude 5420").' })
+      el("div", { className: "msg-item sys", textContent: 'Enter corrections in plain text (e.g. "2 laptops work, remove keyboards").' })
     );
     $("confirmbox").replaceChildren();
     show(j);
@@ -180,7 +172,7 @@ $("go").onclick = async () => {
     $("status").textContent = e.message;
   } finally {
     $("go-spin").classList.add("hidden");
-    $("go-text").textContent = "Get Instant Quote";
+    $("go-text").textContent = "Get quote";
     updateGo();
   }
 };
@@ -201,14 +193,15 @@ function opts(list, val, minW) {
 function addRow(it = { category: Object.keys(cats)[0] || "laptop", count: 1, condition: "unknown", note: "", model: "", age_band: "unknown" }, ln = null) {
   const tr = el("tr");
   const sel = catSelect(it.category);
-  const qty = el("input", { type: "number", min: 1, max: 10000, value: it.count, className: "num" });
+  const qty = el("input", { type: "number", min: 1, max: 10000, value: it.count, className: "num", style: "width:62px;" });
   const qtyUnit = el("span", { className: "mut", style: "font-size:12px;margin-left:5px;", textContent: KG_CATEGORIES.has(it.category) ? "kg" : "" });
-  const cond = opts(WORK, it.condition, "94px");
-  const age = opts(AGES, it.age_band || "unknown", "112px");
+  const cond = opts(WORK, it.condition, "102px");
+  const age = opts(AGES, it.age_band || "unknown", "122px");
   const model = el("input", {
     type: "text",
+    className: "cell-model",
     maxLength: 120,
-    style: "min-width:155px",
+    style: "min-width:186px",
     placeholder: hints[it.category] ? "e.g. " + hints[it.category] : "Model or variant (e.g. 100 AH)",
     value: it.model || ""
   });
@@ -236,11 +229,11 @@ function addRow(it = { category: Object.keys(cats)[0] || "laptop", count: 1, con
     try {
       const r = await fetch("/api/ocr", { method: "POST", body: fd });
       const j = await r.json();
-      if (!r.ok) throw new Error(j.detail || "OCR failed");
+      if (!r.ok) throw new Error(j.detail || "Label read failed");
       if (j.legible && j.model) {
         model.value = (j.brand + " " + j.model).trim();
         setDirty(true);
-        $("ocr-toast").textContent = "Read label: " + model.value + " (click Update Offer)";
+        $("ocr-toast").textContent = "Read label: " + model.value + " (click Update offer)";
       } else {
         $("ocr-toast").textContent = "Could not read label clearly. Please type the model.";
       }
@@ -272,8 +265,10 @@ function addRow(it = { category: Object.keys(cats)[0] || "laptop", count: 1, con
       ),
       el("div", { className: "mut", style: "margin-top:3px;font-size:12px;", textContent: (BASIS[ln.basis] || ln.basis) + (ln.rate_item ? ": " + ln.rate_item : "") })
     );
-    if (ln.condition === "working" && ln.basis === "seed_resale" && !ln.model && RESELLABLE.has(ln.category)) {
+    if (ln.condition === "working" && !ln.model && RESELLABLE.has(ln.category) && (ln.basis === "seed_resale" || ln.basis === "rate_card")) {
       offer.append(el("div", { style: "margin-top:4px" }, el("span", { className: "tag amb", textContent: "Add model to narrow range" })));
+    } else if (ln.value_low_usd === 0 && ln.condition === "unknown") {
+      offer.append(el("div", { style: "margin-top:4px" }, el("span", { className: "tag slate", textContent: "Confirm working status to narrow" })));
     }
     const mk = ln.market || {};
     if (mk.n) {
@@ -301,7 +296,7 @@ function addRow(it = { category: Object.keys(cats)[0] || "laptop", count: 1, con
       if (src) offer.append(el("a", { href: src, target: "_blank", rel: "noopener noreferrer", textContent: "View source", className: "mut", style: "font-size:12px;" }));
     }
   } else {
-    offer.append(el("span", { className: "mut", textContent: "Click Update Offer" }));
+    offer.append(el("span", { className: "mut", textContent: "Click Update offer" }));
   }
 
   const del = el("button", {
@@ -339,7 +334,7 @@ function renderRouteMix(q, units) {
   const leg = $("route-legend");
   bar.replaceChildren();
   leg.replaceChildren();
-  $("route-summary").textContent = `${units} total units across ${q.lines.length} line(s)`;
+  $("route-summary").textContent = `${plural(units, "total unit")} across ${plural(q.lines.length, "line")}`;
   if (!units) return;
   Object.entries(ROUTE).forEach(([k, meta]) => {
     const n = counts[k] || 0;
@@ -372,10 +367,10 @@ function renderQuickChips(q) {
 
 function renderTicket(q, units) {
   const rows = [
-    ["Quote Reference", q.id],
-    ["Estimated Payout", range(q.total_low_usd, q.total_high_usd)],
-    ["Total Equipment", `${units} units (${kg(q.total_mass_kg)})`],
-    ["Data Sanitization", `${q.data_bearing_units} units (NIST SP 800-88)`],
+    ["Quote ref", q.id],
+    ["Estimated payout", range(q.total_low_usd, q.total_high_usd)],
+    ["Total equipment", `${plural(units, "unit")} (${kg(q.total_mass_kg)})`],
+    ["Data wipe", `${plural(q.data_bearing_units, "unit")} (NIST SP 800-88)`],
     ["Drop HQ", "Rajender Nagar, New Delhi"]
   ];
   if (logisticsData) {
@@ -386,10 +381,10 @@ function renderTicket(q, units) {
     const nStr = logisticsData.net_payout_low_inr === logisticsData.net_payout_high_inr
       ? inr(logisticsData.net_payout_low_inr)
       : `${inr(logisticsData.net_payout_low_inr)} – ${inr(logisticsData.net_payout_high_inr)}`;
-    rows.push(["Pickup Transport", `${cStr} (${logisticsData.distance_km} km • ${logisticsData.vehicle})`]);
-    rows.push(["Est. Net Realization", nStr]);
+    rows.push(["Pickup freight", `${cStr} (${Number(logisticsData.distance_km).toLocaleString("en-IN")} km · ${logisticsData.vehicle})`]);
+    rows.push(["Net after freight", nStr]);
   } else {
-    rows.push(["Compliance Region", "India (E-Waste Rules 2022)"]);
+    rows.push(["Region", "India (E-Waste Rules 2022)"]);
   }
   $("ticket-rows").replaceChildren(...rows.map(([k, v]) =>
     el("div", { className: "ticket-row" },
@@ -450,6 +445,18 @@ function show(q) {
 
   $("rows").replaceChildren();
   q.lines.forEach(ln => addRow(ln, ln));
+  const rFoot = $("rows-foot");
+  if (rFoot) {
+    rFoot.replaceChildren(
+      el("tr", {},
+        el("td", { textContent: `Total (${plural(q.lines.length, "line")})` }),
+        el("td", { className: "num", textContent: plural(units, "unit") }),
+        el("td", { colSpan: 3, className: "mut num", textContent: `${Number(q.total_mass_kg).toFixed(1)} kg · ${plural(q.data_bearing_units, "data-bearing unit")}` }),
+        el("td", { className: "num", textContent: range(q.total_low_usd, q.total_high_usd) }),
+        el("td", {})
+      )
+    );
+  }
   renderQuickChips(q);
   renderImpact(q, co2);
   renderCompliance(q);
@@ -464,7 +471,7 @@ function renderImpact(q, co2) {
   const parts = co2.parts || {};
   $("co2head").replaceChildren(
     el("div", { style: "display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;" },
-      el("b", { className: "num", style: "font-size:24px;color:var(--brand)", textContent: `${kg(co2.low)} to ${kg(co2.high)}` }),
+      el("b", { className: "num", style: "font-size:24px;color:var(--brand)", textContent: co2.low === co2.high ? kg(co2.low) : `${kg(co2.low)} – ${kg(co2.high)}` }),
       el("span", { className: "mut", textContent: "CO2e avoided (conservative range)" })
     )
   );
@@ -477,7 +484,7 @@ function renderImpact(q, co2) {
       el("div", {},
         el("div", { className: "co2-row-head" },
           el("span", { textContent: label }),
-          el("b", { className: "num", textContent: `${kg(p[0])} to ${kg(p[1])}` })
+          el("b", { className: "num", textContent: p[0] === p[1] ? kg(p[0]) : `${kg(p[0])} – ${kg(p[1])}` })
         ),
         el("div", { className: "co2-track" },
           el("div", { className: "co2-fill", style: `width:${Math.min(100, (100 * p[1]) / hi)}%;background:${color}` })
@@ -510,7 +517,7 @@ function renderCompliance(q) {
 
   const visible = obs.filter(o => compFilter === "all" || o.status === compFilter);
   $("obls").replaceChildren(...(visible.length ? visible.map(o => {
-    const card = el("div", { className: "ob" });
+    const card = el("div", { className: "ob " + (o.status === "verified" ? "verified" : "confirm") });
     const tag = el("span", {
       className: "tag" + (o.status === "verified" ? "" : " amb"),
       textContent: o.status === "verified" ? "Source checked" : "Confirm with counsel"
@@ -542,18 +549,22 @@ document.querySelectorAll("#comp-filters .filter-tab").forEach(btn => {
 /* Chat & Confirmation */
 function addBubble(role, text) {
   const thread = $("chat-thread");
-  thread.append(el("div", { className: "bubble " + role, textContent: text }));
+  const cls = role === "user" ? "user" : "sys";
+  thread.append(el("div", { className: "msg-item " + cls, textContent: text }));
   thread.scrollTop = thread.scrollHeight;
 }
 
 async function sendChat() {
   const msg = $("chatmsg").value.trim();
   if (!msg || !quote) return;
+  if (isDirty) {
+    addBubble("sys", "Update offer first so unsaved table edits are included.");
+  }
   $("chatsend").disabled = true;
   addBubble("user", msg);
   $("chatmsg").value = "";
   $("confirmbox").replaceChildren();
-  const thinking = el("div", { className: "bubble bot mut", textContent: "Reviewing your inventory..." });
+  const thinking = el("div", { className: "msg-item sys mut", textContent: "Checking…" });
   $("chat-thread").append(thinking);
   $("chat-thread").scrollTop = $("chat-thread").scrollHeight;
   try {
@@ -564,14 +575,14 @@ async function sendChat() {
     });
     const j = await r.json();
     thinking.remove();
-    if (!r.ok) throw new Error(j.detail || "Assistant failed");
+    if (!r.ok) throw new Error(j.detail || "Update failed.");
     chatHistory.push({ role: "user", content: msg }, { role: "assistant", content: j.reply });
     chatHistory = chatHistory.slice(-8);
-    addBubble("bot", j.reply);
+    addBubble("sys", j.reply);
     if (j.pending) showConfirm(j);
   } catch (e) {
     thinking.remove();
-    addBubble("bot", e.message);
+    addBubble("sys", e.message);
   }
   $("chatsend").disabled = false;
 }
@@ -581,12 +592,12 @@ function showConfirm(j) {
   const ul = el("ul");
   j.changes.forEach(c => ul.append(el("li", { textContent: c })));
   j.flags.forEach(f => ul.append(el("li", { textContent: f, style: "color:var(--amber);font-weight:600" })));
-  const yes = el("button", { type: "button", className: "sm", textContent: "Yes, Apply Changes" });
-  const no = el("button", { type: "button", className: "ghost sm", textContent: "No, Revert", style: "margin-left:8px" });
+  const yes = el("button", { type: "button", className: "sm", textContent: "Apply changes" });
+  const no = el("button", { type: "button", className: "ghost sm", textContent: "Cancel", style: "margin-left:8px" });
   yes.onclick = () => answerConfirm(true);
   no.onclick = () => answerConfirm(false);
   $("confirmbox").replaceChildren(
-    el("div", { className: "confirm-box" }, el("b", { textContent: "Proposed Inventory Update:" }), ul, yes, no)
+    el("div", { className: "confirm-box" }, el("b", { textContent: "Confirm update" }), ul, yes, no)
   );
 }
 
@@ -601,13 +612,12 @@ async function answerConfirm(accept) {
     const j = await r.json();
     if (!r.ok) throw new Error(j.detail || "Failed");
     $("confirmbox").replaceChildren();
-    addBubble("bot", j.reply);
+    addBubble("sys", j.reply);
     if (accept) {
       show(j.quote);
-      step(3);
     }
   } catch (e) {
-    addBubble("bot", e.message);
+    addBubble("sys", e.message);
   }
 }
 
@@ -620,8 +630,8 @@ $("recalc").onclick = async () => {
   if (!quote) return;
   $("recalc").disabled = true;
   $("recalc-spin").classList.remove("hidden");
-  $("recalc-text").textContent = "Checking Market...";
-  $("recalcmsg").textContent = "Checking live Indian listings (10–25s on first check)...";
+  $("recalc-text").textContent = "Updating…";
+  $("recalcmsg").textContent = "";
   const items = [...$("rows").children].map(tr => tr._get());
   try {
     const r = await fetch("/api/quote/" + quote.id + "/inventory", {
@@ -639,7 +649,7 @@ $("recalc").onclick = async () => {
   } finally {
     $("recalc").disabled = false;
     $("recalc-spin").classList.add("hidden");
-    $("recalc-text").textContent = "Update Offer";
+    $("recalc-text").textContent = "Update offer";
   }
 };
 
@@ -656,8 +666,8 @@ $("copy-link").onclick = async () => {
   if (!quote) return;
   try {
     await navigator.clipboard.writeText(window.location.href);
-    $("copy-link").textContent = "Link Copied!";
-    setTimeout(() => { $("copy-link").textContent = "Copy Link"; }, 1500);
+    $("copy-link").textContent = "Copied link";
+    setTimeout(() => { $("copy-link").textContent = "Copy link"; }, 1500);
   } catch {}
 };
 
@@ -671,7 +681,7 @@ async function calcLogistics() {
     return;
   }
   $("log-btn").disabled = true;
-  $("log-btn").textContent = "Calculating...";
+  $("log-btn").textContent = "Calculating…";
   $("log-err").textContent = "";
   $("log-loc").dataset.last = loc;
   try {
@@ -692,7 +702,7 @@ async function calcLogistics() {
     const nStr = j.net_payout_low_inr === j.net_payout_high_inr ? inr(j.net_payout_low_inr) : `${inr(j.net_payout_low_inr)} – ${inr(j.net_payout_high_inr)}`;
     const bd = j.breakdown || {};
     const parts = [];
-    if (bd.base_fare_inr) parts.push(`Base/Docket: ${inr(bd.base_fare_inr)}`);
+    if (bd.base_fare_inr) parts.push(`Base / docket: ${inr(bd.base_fare_inr)}`);
     if (bd.distance_charge_inr) parts.push(`Distance: ${inr(bd.distance_charge_inr[0])}–${inr(bd.distance_charge_inr[1])}`);
     if (bd.freight_inr) parts.push(`Freight (${inr(bd.rate_per_kg_inr[0])}–${inr(bd.rate_per_kg_inr[1])}/kg): ${inr(bd.freight_inr[0])}–${inr(bd.freight_inr[1])}`);
     if (bd.fuel_surcharge_inr) parts.push(`Fuel 12%: ${inr(bd.fuel_surcharge_inr[0])}–${inr(bd.fuel_surcharge_inr[1])}`);
@@ -711,7 +721,7 @@ async function calcLogistics() {
       el("div", { className: "mut", style: "margin-top:5px;font-size:12px;", textContent: `${j.provider} • ${parts.join(" • ")}` }),
       el("div", { style: "margin-top:6px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;" },
         el("span", { className: "mut", style: "font-size:12px;", textContent: (bd.notes || []).join(" ") }),
-        el("span", { className: "tag", textContent: `Net Payout after Pickup: ${nStr}` })
+        el("span", { className: "tag", textContent: `Net payout after freight: ${nStr}` })
       )
     );
     const units = quote.lines.reduce((s, l) => s + l.count, 0);
@@ -720,7 +730,7 @@ async function calcLogistics() {
     $("log-err").textContent = e.message;
   } finally {
     $("log-btn").disabled = false;
-    $("log-btn").textContent = "Calculate Pickup Cost";
+    $("log-btn").textContent = "Calculate freight";
   }
 }
 
@@ -785,6 +795,8 @@ async function loadStaffPortal() {
     const [leads, mkt, rc, pb] = await Promise.all([rLeads.json(), rMkt.json(), rRc.json(), rPb.json()]);
     $("admin-status").textContent = "";
     $("admin-panels").classList.remove("hidden");
+    const sb = $("admin-state-badge");
+    if (sb) { sb.textContent = "Connected"; sb.className = "tag dot"; }
     $("admin-market-info").textContent =
       `Running: ${mkt.running ? "Yes" : "No"} | Next scheduled: ${mkt.next_run || "n/a"} | Last finished: ${mkt.last_finished || "never"}`;
     const leadBox = $("admin-leads");
@@ -802,6 +814,8 @@ async function loadStaffPortal() {
       `${(rc.items || []).length} rate card items (${rc.source || "bundled"}) • ${pb.length} price-book models`;
   } catch (e) {
     $("admin-status").textContent = e.message;
+    const sb = $("admin-state-badge");
+    if (sb) { sb.textContent = "Read-only demo"; sb.className = "tag slate dot"; }
   }
 }
 
@@ -809,8 +823,15 @@ $("admin-load").onclick = loadStaffPortal;
 $("admin-refresh-btn").onclick = async () => {
   const tok = $("admin-token").value.trim();
   if (!tok) return;
-  const r = await fetch("/api/admin/market/refresh", { method: "POST", headers: { "X-Admin-Token": tok } });
-  const j = await r.json();
-  $("admin-status").textContent = j.started ? "Market refresh started in background." : "Refresh already running.";
-  setTimeout(loadStaffPortal, 1200);
+  try {
+    const r = await fetch("/api/admin/market/refresh", { method: "POST", headers: { "X-Admin-Token": tok } });
+    if (!r.ok) { $("admin-status").textContent = r.status === 403 ? "Invalid ADMIN_TOKEN." : "Failed to start refresh."; return; }
+    const j = await r.json();
+    $("admin-status").textContent = j.started ? "Market refresh started in background." : "Refresh already running.";
+    setTimeout(loadStaffPortal, 1200);
+  } catch (e) {
+    $("admin-status").textContent = e.message;
+    const sb = $("admin-state-badge");
+    if (sb) { sb.textContent = "Read-only demo"; sb.className = "tag slate dot"; }
+  }
 };

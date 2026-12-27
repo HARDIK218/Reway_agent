@@ -68,7 +68,8 @@ def render_pdf(q: Quote) -> bytes:
     for ln in q.lines:
         basis = {"market": f"second-hand market, {ln.market.get('n', 0)} listings" + (" (this type of device)" if ln.market.get("generic") else ""),
                  "refurb_listing": "priced from refurbished-market listings", "seed_resale": "generic resale estimate", "material": "material recovery", "rate_card": "Reway rate card" + (f" ({ln.rate_item})" if ln.rate_item else "")}[ln.basis]
-        sub = " | ".join(x for x in (ln.model or ln.note, basis) if x)
+        note_part = ln.note if ln.note and ln.note.lower() not in (ln.model or "").lower() else ""
+        sub = " | ".join(x for x in (ln.model, note_part, basis) if x)
         name = escape(ln.label) + f"<br/><font size=7 color='grey'>{escape(sub)}</font>"
         qty_str = f"{ln.count} kg" if ln.category in KG_CATEGORIES else ln.count
         rows.append([Paragraph(name, cell), qty_str, ln.condition, Paragraph(ROUTE[ln.route], cell),

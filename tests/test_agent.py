@@ -31,9 +31,11 @@ def png(color=(10, 20, 30)):
 @pytest.fixture(autouse=True, scope="module")
 def _cleanup():
     yield
-    p = os.environ["REWAY_DB"]
-    if os.path.exists(p):
-        os.remove(p)
+    for base in (os.environ["REWAY_DB"], os.environ["REWAY_GRAPH_DB"]):
+        for suffix in ("", "-wal", "-shm"):
+            p = base + suffix
+            if os.path.exists(p):
+                os.remove(p)
 
 
 def test_working_laptop_is_resold_and_beats_recycling():
@@ -863,3 +865,202 @@ def test_logistics_endpoint_and_lead_persistence():
     assert lead.status_code == 200
     leads = client.get("/api/leads", headers={"x-admin-token": "secret"}).json()
     assert leads[0]["pickup_location"] == j["pickup_location"] and leads[0]["logistics_vehicle"] == j["vehicle"]
+    assert leads[0]["currency"] == "INR" and leads[0]["total_low_inr"] is not None
+
+
+# ---------------- Phase 0 hardening tests ----------------
+def test_market_ssrf_and_generic_word_boundaries_and_accessory_filter():
+    from reway_agent import market
+    assert not market._is_safe_url("http://127.0.0.1:8000/api/health")
+    assert not market._is_safe_url("http://169.254.169.254/latest/meta-data/")
+    assert not market._is_safe_url("http://10.0.0.5/secret")
+    assert not market._is_safe_url("file:///etc/passwd")
+    # Word-boundary generic match: "ac" must not match "macbook"; "led" must not match "sealed".
+    assert not market.name_matches("split AC 1.5 ton", "Apple MacBook Air M1", True, "split_ac")
+    assert not market.name_matches("LED TV 32 inch", "Sealed plastic container", True, "tv_flat")
+    assert market.name_matches("split AC 1.5 ton", "Voltas 1.5 Ton Split AC Refurbished", True, "split_ac")
+    # Accessory rejection on structured offers for non-accessory categories
+    assert not market.name_matches("Dell Latitude 5420", "Dell Latitude 5420 Replacement Battery Refurbished", False, "laptop")
+    assert not market.name_matches("Dell Latitude 5420", "Charger for Dell Latitude 5420", False, "laptop")
+    # Currency check: omit currency on non-.in domain is skipped; USD is skipped
+    raw = '<script type="application/ld+json">{"@type":"Product","name":"Dell Latitude 5420 Refurb","offers":{"@type":"Offer","price":"250","priceCurrency":"USD","itemCondition":"https://schema.org/RefurbishedCondition"}}</script>'
+    assert market.structured_offers(raw, "shop.example.com") == []
+    raw_no_cur = '<script type="application/ld+json">{"@type":"Product","name":"Dell Latitude 5420 Refurb","offers":{"@type":"Offer","price":"250","itemCondition":"https://schema.org/RefurbishedCondition"}}</script>'
+    assert market.structured_offers(raw_no_cur, "shop.example.com") == []
+
+
+def test_logistics_rajender_nagar_and_multitruck_loader():
+    from reway_agent import logistics
+    hq = logistics.estimate("Rajender Nagar", total_mass_kg=10.0, quote_low_inr=1000, quote_high_inr=1500)
+    assert hq["distance_km"] == 1.5 and hq["mode"] == "porter_ncr"
+    g = logistics.estimate("122018", total_mass_kg=50.0, quote_low_inr=1000, quote_high_inr=2000)
+    assert g["mode"] == "porter_ncr" and g["distance_km"] > 5
+    big = logistics.estimate("Noida Sector 62", total_mass_kg=3000.0, quote_low_inr=50000, quote_high_inr=80000, include_loader=True)
+    assert "x2 trucks" in big["vehicle"] and big["breakdown"]["loader_inr"] == 1200
+
+
+# ---------------- Bid-to-Cert B2B: EPR, RFQ Desk, Exports, Audit, Certs, Calibration ----------------
+def test_epr_defaults_and_admin_update():
+    r = client.get("/api/epr/rates")
+    assert r.status_code == 200 and any(x["schedule_code"] == "ITEW_CORE" for x in r.json())
+    assert client.put("/api/admin/epr-rates/ITEW_CORE", json={"active_rate_inr_kg": 30}).status_code == 403
+    ok = client.put("/api/admin/epr-rates/ITEW_CORE", json={"active_rate_inr_kg": 25}, headers={"X-Admin-Token": "secret"})
+    assert ok.status_code == 200 and ok.json()["active_rate_inr_kg"] == 25.0
+
+
+def test_rfq_sample_demo_deal_and_buyer_export_privacy():
+    import openpyxl
+    r = client.post("/api/deals/demo?reset=true")
+    assert r.status_code == 200, r.text
+    deal = r.json()
+    did = deal["id"]
+    assert deal["is_demo"] and deal["total_units"] == 120 and len(deal["sites"]) == 3
+    assert deal["total_epr_inr"] > 0 and deal["total_logistics_inr"] > 0 and len(deal["stress"]) == 5
+
+    # Toggling EPR off must reduce break-even max bid by total_epr_inr
+    off = client.put(f"/api/deals/{did}/config", json={"include_epr": False, "bid_mode": "safe"}).json()
+    assert off["total_epr_inr"] == 0 and off["max_break_even_inr"] < deal["max_break_even_inr"]
+    assert off["bid_mode"] == "safe" and off["active_bid_inr"] == off["bid_safe_inr"]
+
+    # Re-enable EPR & check buyer-safe Excel export NEVER leaks internal fields
+    client.put(f"/api/deals/{did}/config", json={"include_epr": True, "bid_mode": "target"})
+    xr = client.get(f"/api/deals/{did}/export/buyer.xlsx")
+    assert xr.status_code == 200
+    wb = openpyxl.load_workbook(io.BytesIO(xr.content))
+    all_text = " ".join(
+        str(c.value or "").lower()
+        for ws in wb.worksheets
+        for row in ws.iter_rows()
+        for c in row
+    )
+    for forbidden in ("scrap uncle", "anubhav", "karo sambhav", "break-even", "refurbishment cost", "epr credit", "internal only"):
+        assert forbidden not in all_text, f"Leaked internal string '{forbidden}' in buyer XLSX!"
+
+    assert client.get(f"/api/deals/{did}/export/proposal.pdf").content.startswith(b"%PDF")
+    assert client.get(f"/api/deals/{did}/export/memo.pdf").content.startswith(b"%PDF")
+    brsr = client.get(f"/api/deals/{did}/export/brsr.csv")
+    assert brsr.status_code == 200 and b"Total Weight (MT)" in brsr.content
+
+
+def test_private_rfq_upload_requires_admin_and_parses_messy_csv():
+    messy_csv = (
+        "Tag,S/N,Equipment Type,Make & Model,Nos,Working Status,Mfg Year,Branch,Remarks\n"
+        "T1,SN101,Laptop,Lat 5420 i5 11g 16GB,1,Working Grade A,2022,Gurugram,\n"
+        "T2,SN102,Laptop,Dell Latitude 5420,1,Working,2021,Gurugram,BIOS lock suspected\n"
+        "T3,SN103,AC,Voltas 1.5 ton Split AC,1,Dead,2019,Noida,\n"
+        "TOTAL,,,,3,,,,\n"
+    ).encode("utf-8")
+    assert client.post("/api/deals/upload", files=[("file", ("tender.csv", messy_csv, "text/csv"))]).status_code == 403
+    r = client.post(
+        "/api/deals/upload",
+        headers={"X-Admin-Token": "secret"},
+        files=[("file", ("tender.csv", messy_csv, "text/csv"))],
+        data={"title": "Private Test Tender", "client_name": "TestCorp"},
+    )
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert not d["is_demo"] and d["total_units"] == 3
+    assert any("bios_lock_risk" in ln["risk_flags"] for ln in d["lines"])
+    # Private deal cannot be read without ADMIN_TOKEN
+    assert client.get(f"/api/deals/{d['id']}").status_code == 403
+    assert client.get(f"/api/deals/{d['id']}", headers={"X-Admin-Token": "secret"}).status_code == 200
+
+
+def test_audit_wipe_weighbridge_qr_cert_and_calibration():
+    demo = client.post("/api/deals/demo").json()
+    did = demo["id"]
+
+    # Sample Blancco wipe log intentionally leaves 2 data-bearing assets pending
+    sample_wipe = client.get(f"/api/deals/{did}/sample-wipe.csv").content
+    wr = client.post(f"/api/deals/{did}/wipe-log", files=[("file", ("blancco.csv", sample_wipe, "text/csv"))])
+    assert wr.status_code == 200 and wr.json()["matched"] > 0
+
+    wb = client.post(f"/api/deals/{did}/weighbridge", json={"site": "Cyber City Gurugram", "slip_no": "WB-99", "gross_kg": 1000, "tare_kg": 500, "net_kg": 500})
+    assert wb.status_code == 200
+
+    aud = client.get(f"/api/deals/{did}/audit").json()
+    rec = aud["reconciliation"]
+    assert rec["pending_wipe_count"] == 2 and not rec["dpdp_ready"] and rec["chain"]["valid"]
+
+    # Issue DPDP CoD cert & verify public /api/verify redacts serials/prices
+    cert = client.post(f"/api/deals/{did}/certificates", json={"cert_type": "dpdp_cod"}).json()
+    pdf = client.get(f"/api/certificates/{cert['id']}/pdf")
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
+    ver = client.get(f"/api/verify/{cert['id']}").json()
+    assert ver["valid"] and ver["hash_match"] and ver["pending_wipe_count"] == 2
+    assert "serial_no" not in str(ver) and "bid_target_inr" not in str(ver)
+    assert client.get(f"/verify/{cert['id']}").status_code == 200
+
+    # Shred remaining pending serials -> DPDP ready
+    for sn in rec["pending_serials"]:
+        sr = client.post(f"/api/deals/{did}/assets/shred", json={"serial_no": sn, "ref": "SHR-1"})
+        assert sr.status_code == 200
+    assert client.get(f"/api/deals/{did}/audit").json()["reconciliation"]["dpdp_ready"]
+
+    # Actual-vs-bid calibration
+    act = client.post(f"/api/deals/{did}/actuals", json={
+        "category": "laptop", "actual_qty": 44, "actual_kg": 98.0,
+        "actual_realized_inr": 950000, "actual_logistics_inr": 3500, "actual_wipe_inr": 5500,
+    })
+    assert act.status_code == 200
+    rep = client.get(f"/api/deals/{did}/actuals").json()
+    assert rep["summary"]["records"] >= 1 and rep["rows"][0]["category"] == "laptop"
+
+
+def test_admin_rate_card_xlsx_dry_run():
+    assert client.post("/api/admin/rate-card/import-xlsx", files=[("file", ("rc.xlsx", open(WB, "rb").read(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))]).status_code == 403
+    r = client.post(
+        "/api/admin/rate-card/import-xlsx",
+        headers={"X-Admin-Token": "secret"},
+        files={"file": ("rc.xlsx", open(WB, "rb").read(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        data={"apply": "false"},
+    )
+    assert r.status_code == 200 and r.json()["items"] > 30 and r.json()["written"] == 0
+
+
+def test_qa_regressions_rfq_weighbridge_and_variant_guard():
+    from reway_agent import audit, rfq, logistics, app as app_mod
+
+    # 1. RFQ: unmapped items quarantined as review_required (not keyboard_mouse); power-on-only -> unknown; bundles split
+    ugly = (
+        "Item Desc,Qty.,Working?,Office City,Remarks\n"
+        "20 wooden office chairs,20,Good,Delhi,\n"
+        "Dell Latitude 5420 i5 11g,1,Power on only,Gurugram,\n"
+        "5 Dell Lat 5420 & 5 monitors,5,Working,Noida,\n"
+    ).encode("utf-8")
+    p = rfq.parse_rfq("ugly.csv", ugly)
+    cats_out = {ln["category"]: ln for ln in p["lines"]}
+    assert "review_required" in cats_out and cats_out["review_required"]["total_kg"] == 0.0
+    assert cats_out["laptop"]["condition"] in ("working", "unknown")
+    assert any(ln["category"] == "laptop" and "Latitude 5420" in ln["model"] for ln in p["lines"])
+    assert any(ln["category"] == "monitor_lcd" and ln["qty"] == 5 for ln in p["lines"])
+    power_ln = next(ln for ln in p["lines"] if ln["site"] == "Gurugram")
+    assert power_ln["condition"] == "unknown"
+
+    # 2. Bare "Delhi" resolves locally (no fallback)
+    est = logistics.estimate("Delhi", total_mass_kg=100.0, quote_low_inr=1000, quote_high_inr=2000)
+    assert est["mode"] == "porter_ncr"
+
+    # 3. Weighbridge regex handles commas, RST NO: WB-2041, SLIP NO: 9912
+    a = audit.parse_weighbridge_text("RST NO: WB-2041\nGross Wt: 1,420 kg\nTare Wt: 890 kg\nNet Wt: 530 kg")
+    assert a == {"slip_no": "WB-2041", "gross_kg": 1420.0, "tare_kg": 890.0, "net_kg": 530.0}
+    b = audit.parse_weighbridge_text("NET WEIGHT : 625.5 KGS\nSLIP NO: 9912")
+    assert b["slip_no"] == "9912" and b["net_kg"] == 625.5
+
+    # 4. Variant-only model detector skips scraping "1.5 ton", "100 AH", "front load"
+    assert app_mod._is_variant_only_model("1.5 ton")
+    assert app_mod._is_variant_only_model("100 AH")
+    assert app_mod._is_variant_only_model("front load")
+    assert not app_mod._is_variant_only_model("Dell Latitude 5420")
+
+
+def test_overview_endpoint_populated_and_private(card):
+    client.post("/api/deals/demo")
+    r = client.get("/api/overview")
+    assert r.status_code == 200
+    d = r.json()
+    assert d["categories_count"] == 46 and d["rate_card_count"] > 0 and d["days_to_dpdp"] > 0
+    assert d["deals_count"] >= 1 and len(d["epr_schedules"]) >= 6
+    blob = str(d).lower()
+    for secret in ("best_from", "scrap uncle", "anubhav", "karo sambhav", "sheet_row"):
+        assert secret not in blob

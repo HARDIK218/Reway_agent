@@ -1,13 +1,13 @@
 """Reway instant-quote API. Run:  uvicorn reway_agent.app:app --reload"""
+import asyncio
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 import hmac
-import uuid
+import importlib.util
 import io
 import os
-import asyncio
-import time
-from collections import defaultdict, deque
 from pathlib import Path
+import time
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
@@ -18,17 +18,20 @@ from starlette.concurrency import run_in_threadpool
 
 from . import store
 from .lookup import generic_cached, get_provider, lookup_cached
-from .ocr import get_reader
+import re
+from .ocr import get_reader, read_document_text
 from .catalog import devices
 from .compliance import REGIONS
 from .detectors import get_detector
-from .agent import missing_info, run_agent
-from . import logistics, pricebook, ratecard
+from .agent import missing_info
+from . import audit, calibration, certificates, deal_engine, epr, exports, logistics, pricebook, ratecard, rfq
 from . import intake_graph as G
 from .engine import build_quote
 from .llm import get_llm
 from .report import render_pdf
 from .schemas import InventoryItem, LabelInfo, LeadIn, Quote
+
+Image.MAX_IMAGE_PIXELS = 40_000_000
 
 def _load_env() -> None:
     """Read KEY=VALUE lines from .env next to the project (real environment variables win)."""
@@ -132,9 +135,53 @@ def index():
     return FileResponse(STATIC / "index.html")
 
 
+def _configured_detector_name() -> str:
+    if _detector is not None:
+        return _detector.name
+    env = (os.getenv("REWAY_DETECTOR") or "").strip().lower()
+    if env:
+        return env
+    from .detectors.vlm import resolve_vlm_config
+    if os.getenv("ANTHROPIC_API_KEY"):
+        return "claude"
+    if resolve_vlm_config() is not None:
+        return "vlm"
+    if all(importlib.util.find_spec(m) for m in ("torch", "transformers")):
+        return "owlv2"
+    return "none"
+
+
+def _configured_ocr_name() -> str:
+    import shutil
+    if _reader is not None:
+        return _reader.name
+    env = (os.getenv("REWAY_OCR") or "").strip().lower()
+    if env:
+        return env
+    from .detectors.vlm import resolve_vlm_config
+    if os.getenv("ANTHROPIC_API_KEY"):
+        return "claude"
+    if resolve_vlm_config() is not None:
+        return "vlm"
+    return "tesseract" if shutil.which("tesseract") else "none"
+
+
+def _configured_lookup_name() -> str:
+    if _lookup is not None:
+        return _lookup.name
+    return (os.getenv("REWAY_LOOKUP") or ("claude_web" if os.getenv("ANTHROPIC_API_KEY") else "open")).lower()
+
+
 @app.get("/api/health")
 def health():
-    return {"ok": True, "detector": detector().name, "lookup": lookup_provider().name, "ocr": label_reader().name, "assistant": "langgraph/" + chat_llm().name, "region": "IN"}
+    return {
+        "ok": True,
+        "detector": _configured_detector_name(),
+        "lookup": _configured_lookup_name(),
+        "ocr": _configured_ocr_name(),
+        "assistant": "langgraph/" + chat_llm().name,
+        "region": "IN",
+    }
 
 
 @app.get("/api/categories")
@@ -185,7 +232,7 @@ async def create_quote(request: Request, files: list[UploadFile] = File(default=
                 q.warnings.append("We could not apply your description. Please use the questions below.")
         except Exception as e:
             print("agent error:", repr(e))
-            q.warnings.append("The assistant is unavailable, so your description was not applied. Please use the questions below.")
+            q.warnings.append("Description could not be parsed. Edit the table below.")
     store.save_quote(q)
     return q
 
@@ -195,24 +242,68 @@ class InventoryUpdate(BaseModel):
     region: str = "IN"
 
 
-async def reprice(old: Quote, items: list[InventoryItem], region: str) -> Quote:
-    """Look up each model (cached) and rebuild the quote. Shared by the form and the chat assistant."""
+_VARIANT_ONLY_RE = re.compile(
+    r"^(?:\d+(?:\.\d+)?\s*(?:ton|t|ah|inch|in|kg|va|kva|l|ltr)|front\s*load|top\s*load|semi\s*auto(?:matic)?|"
+    r"single\s*door|double\s*door|iron(?:\s*body)?|plastic(?:\s*body)?|battery\s*only|without\s*battery|"
+    r"all.?in.?one|aio|crt\s*tv|tv|scanner|fax|mouse|laptop\s*charger|led|lcd)$",
+    re.I,
+)
+
+
+def _is_variant_only_model(text: str) -> bool:
+    t = " ".join((text or "").strip().split())
+    return bool(t and _VARIANT_ONLY_RE.match(t))
+
+
+async def reprice(old: Quote, items: list[InventoryItem], region: str, confidences: list[float | None] | None = None) -> Quote:
+    """Look up each working model (cached, concurrency-capped with per-item timeout) and fall back to category market."""
+    sem = asyncio.Semaphore(2)
+
     async def find(it: InventoryItem):
         if it.category not in devices()["categories"]:
             return None
-        try:
-            if it.model.strip():                       # exact model: its own second-hand market
-                return await run_in_threadpool(lookup_cached, lookup_provider(), it.model, it.category)
-            if it.condition == "working":              # no model: the market for this type of device
-                return await run_in_threadpool(generic_cached, lookup_provider(), it.category)
+        if it.condition != "working":
             return None
-        except Exception as e:
-            print("lookup error:", repr(e))
-            return None
+        model_txt = it.model.strip()
+        if _is_variant_only_model(model_txt):
+            model_txt = ""  # pure variant ("1.5 ton", "100 AH") belongs to rate-card rules, not exact-model market scraping
+        async with sem:
+            try:
+                async def _do():
+                    if model_txt:
+                        sp = await run_in_threadpool(lookup_cached, lookup_provider(), model_txt, it.category)
+                        if sp and (sp.refurb or sp.market.get("usable")):
+                            return sp
+                        gen = await run_in_threadpool(generic_cached, lookup_provider(), it.category)
+                        if gen and gen.market.get("usable"):
+                            if sp:
+                                sp.market = gen.market
+                                return sp
+                            return gen
+                        return sp
+                    return await run_in_threadpool(generic_cached, lookup_provider(), it.category)
+
+                return await asyncio.wait_for(_do(), timeout=22.0)
+            except asyncio.TimeoutError:
+                print(f"lookup timeout for {it.category}:{model_txt or 'generic'}")
+                from .lookup import CACHE_VERSION, _key
+                if model_txt:
+                    hit = store.get_model_cache(_key(model_txt, it.category), 30)
+                    if hit and (hit.market.get("usable") or hit.refurb):
+                        return hit
+                return store.get_model_cache(f"{CACHE_VERSION}:generic:{it.category}", 30)
+            except Exception as e:
+                print("lookup error:", repr(e))
+                return None
 
     specs = await asyncio.gather(*(find(it) for it in items))
+    if confidences is None:
+        old_by_cat: dict[str, list[float | None]] = defaultdict(list)
+        for ln in old.lines:
+            old_by_cat[ln.category].append(ln.confidence)
+        confidences = [old_by_cat[it.category].pop(0) if old_by_cat.get(it.category) else None for it in items]
     q = build_quote(items, detector=old.detector.split("+")[0] + "+edited", region=_region(region),
-                    quote_id=old.id, created=old.created, specs=list(specs))
+                    confidences=confidences, quote_id=old.id, created=old.created, specs=list(specs))
     store.save_quote(q)
     return q
 
@@ -225,7 +316,7 @@ async def update_inventory(quote_id: str, body: InventoryUpdate, request: Reques
         raise HTTPException(404, "Quote not found.")
     if len(body.items) > 50:
         raise HTTPException(400, "Too many lines.")
-    if any(it.model.strip() for it in body.items):
+    if any(it.model.strip() or it.condition == "working" for it in body.items):
         _rate_limit(request)  # lookups cost time/money; cached ones are free but we keep it simple
     try:
         return await reprice(old, body.items, body.region)
@@ -273,7 +364,7 @@ async def chat(quote_id: str, body: ChatIn, request: Request):
         res = await run_in_threadpool(G.start_turn, quote_id, items, body.message, body.history)
     except Exception as e:
         print("agent error:", repr(e))
-        raise HTTPException(503, "The assistant is unavailable right now. Please use the form below.")
+        raise HTTPException(503, "Text update is unavailable right now. Edit the table below.")
     return ChatOut(reply=res["reply"], quote=old, missing=_missing(old), pending=res["pending"],
                    turn=quote_id if res["pending"] else "", changes=res["changes"], flags=res["flags"])
 
@@ -289,7 +380,7 @@ async def chat_confirm(quote_id: str, body: ConfirmIn):
         res = await run_in_threadpool(G.resume_turn, body.turn, body.accept)
     except Exception as e:
         print("agent error:", repr(e))
-        raise HTTPException(503, "The assistant is unavailable right now. Please use the form below.")
+        raise HTTPException(503, "Text update is unavailable right now. Edit the table below.")
     q = await reprice(old, res["items"], body.region) if body.accept else old
     return ChatOut(reply=res["reply"], quote=q, missing=_missing(q))
 
@@ -356,18 +447,36 @@ async def quote_logistics(quote_id: str, body: LogisticsIn):
 
 
 @app.post("/api/leads")
-def create_lead(lead: LeadIn):
+def create_lead(lead: LeadIn, request: Request):
+    _rate_limit(request)
     q = store.get_quote(lead.quote_id)
     if not q:
         raise HTTPException(404, "Quote not found.")
+    # Recompute logistics server-side when a pickup location or distance is supplied (prevents tampering).
+    if lead.pickup_location.strip() or (lead.distance_km is not None and lead.distance_km > 0):
+        try:
+            est = logistics.estimate(
+                lead.pickup_location,
+                q.total_mass_kg,
+                q.total_low_usd * q.fx_rate,
+                q.total_high_usd * q.fx_rate,
+                lead.distance_km,
+            )
+            lead = lead.model_copy(update={
+                "pickup_location": est["pickup_location"],
+                "distance_km": est["distance_km"],
+                "logistics_vehicle": est["vehicle"],
+                "logistics_low_inr": est["cost_low_inr"],
+                "logistics_high_inr": est["cost_high_inr"],
+            })
+        except ValueError:
+            pass
     return {"ok": True, "lead_id": store.save_lead(lead, q)}
 
 
 @app.get("/api/leads")
 def leads(x_admin_token: str = Header(default="")):
-    token = os.getenv("ADMIN_TOKEN", "")
-    if not token or token == "change-me" or not hmac.compare_digest(x_admin_token, token):
-        raise HTTPException(403, "Forbidden.")
+    _admin(x_admin_token)
     return store.list_leads()
 
 
@@ -469,3 +578,481 @@ def rate_card_import(body: RateCardImport, x_admin_token: str = Header(default="
     if body.apply and items:
         ratecard.save(items, body.currency, "admin import")
     return {"items": items, "problems": problems, "written": len(items) if body.apply and items else 0}
+
+
+@app.post("/api/admin/rate-card/import-xlsx")
+async def rate_card_import_xlsx(
+    file: UploadFile = File(...),
+    currency: str = Form("INR"),
+    apply: bool = Form(False),
+    x_admin_token: str = Header(default=""),
+):
+    """Import a multi-tab Excel master rate workbook (consolidates highest price across all tabs)."""
+    _admin(x_admin_token)
+    raw = await file.read(MAX_BYTES + 1)
+    if len(raw) > MAX_BYTES:
+        raise HTTPException(413, "Workbook must be under 10 MB.")
+    try:
+        items, other, problems = await run_in_threadpool(ratecard.parse_workbook, raw)
+    except Exception as e:
+        raise HTTPException(400, f"Could not parse workbook: {str(e)[:120]}")
+    if apply and items:
+        ratecard.save_consolidated(items, other, currency, f"admin xlsx ({file.filename})")
+    return {
+        "items": len(items),
+        "other_rows": len(other),
+        "problems": problems[:50],
+        "written": len(items) if apply and items else 0,
+    }
+
+
+# ---------------- Bid-to-Cert B2B: EPR rates ----------------
+class EprRateUpdate(BaseModel):
+    active_rate_inr_kg: float = Field(ge=0, le=500)
+    rate_floor_inr_kg: float | None = Field(default=None, ge=0, le=500)
+    rate_market_inr_kg: float | None = Field(default=None, ge=0, le=500)
+    rate_ceiling_inr_kg: float | None = Field(default=None, ge=0, le=500)
+    source_note: str | None = Field(default=None, max_length=300)
+
+
+@app.get("/api/epr/rates")
+def epr_rates_get():
+    return epr.list_rates()
+
+
+@app.get("/api/overview")
+def overview_get(x_admin_token: str = Header(default="")):
+    """Populated summary payload for the Overview home dashboard (never leaks private deals or competitor tabs)."""
+    from datetime import date
+    rc = ratecard.load()
+    featured_names = {
+        "Laptop", "Desktop CPU", "Monitor (LCD)", "AC 1.5 ton", "Window AC",
+        "Single Door Fridge", "Printer", "UPS Battery", "Copper Scrap", "Aluminium Scrap",
+    }
+    sample_items = [
+        {"name": i["name"], "unit": i["unit"], "price": i["price"]}
+        for i in rc.get("items", []) if i["name"] in featured_names
+    ]
+    sample_items.sort(key=lambda x: x["price"], reverse=True)
+    is_admin = _is_valid_admin(x_admin_token)
+    deals = deal_engine.list_deals(include_demo=True)
+    visible_deals = deals if is_admin else [d for d in deals if d["is_demo"]]
+    # Count usable cached category markets (read-only)
+    cached_cats = 0
+    with store._model_cache_conn() as c:
+        for row in c.execute("SELECT body FROM model_cache WHERE key LIKE 'm2:generic:%'"):
+            try:
+                import json as _j
+                if _j.loads(row["body"]).get("market", {}).get("usable"):
+                    cached_cats += 1
+            except Exception:
+                continue
+    rates = epr.list_rates()
+    itew = next((r for r in rates if r["schedule_code"] == "ITEW_CORE"), None)
+    days_dpdp = max(0, (date(2027, 5, 13) - date.today()).days)
+    return {
+        "categories_count": len(devices()["categories"]),
+        "rate_card_count": len(rc.get("items", [])),
+        "rate_card_updated": rc.get("updated", ""),
+        "rate_card_sample": sample_items,
+        "cached_markets": cached_cats,
+        "epr_itew_floor": itew["rate_floor_inr_kg"] if itew else 22.0,
+        "epr_schedules": [
+            {"code": r["schedule_code"], "group": r["category_group"], "label": r["label"],
+             "floor": r["rate_floor_inr_kg"], "active": r["active_rate_inr_kg"], "ceiling": r["rate_ceiling_inr_kg"]}
+            for r in rates if r["schedule_code"] != "NON_EPR"
+        ],
+        "dpdp_deadline": "2027-05-13",
+        "days_to_dpdp": days_dpdp,
+        "deals_count": len(visible_deals),
+        "pipeline_inr": round(sum(d["active_bid_inr"] for d in visible_deals), 2),
+        "pipeline_units": sum(d["total_units"] for d in visible_deals),
+        "pipeline_kg": round(sum(d["total_mass_kg"] for d in visible_deals), 1),
+    }
+
+
+@app.put("/api/admin/epr-rates/{schedule_code}")
+def epr_rates_put(schedule_code: str, body: EprRateUpdate, x_admin_token: str = Header(default="")):
+    _admin(x_admin_token)
+    try:
+        updated = epr.update_rate(
+            schedule_code,
+            body.active_rate_inr_kg,
+            body.rate_floor_inr_kg,
+            body.rate_market_inr_kg,
+            body.rate_ceiling_inr_kg,
+            body.source_note,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if not updated:
+        raise HTTPException(404, "Schedule code not found.")
+    return updated
+
+
+# ---------------- Bid-to-Cert B2B: Deals & RFQ Desk ----------------
+def _is_valid_admin(token: str) -> bool:
+    expected = os.getenv("ADMIN_TOKEN", "")
+    return bool(expected and expected != "change-me" and hmac.compare_digest(token, expected))
+
+
+def _require_deal(deal_id: str, token: str, allow_demo: bool = True) -> dict:
+    deal = deal_engine.get_deal(deal_id)
+    if not deal:
+        raise HTTPException(404, "Deal not found.")
+    if deal["is_demo"] and allow_demo:
+        return deal
+    _admin(token)
+    return deal
+
+
+@app.get("/api/deals")
+def deals_list(x_admin_token: str = Header(default="")):
+    if _is_valid_admin(x_admin_token):
+        return deal_engine.list_deals(include_demo=True)
+    return [d for d in deal_engine.list_deals(include_demo=True) if d["is_demo"]]
+
+
+@app.post("/api/deals/demo")
+def deals_demo(reset: bool = False):
+    """Return (or recreate) the synthetic 120-asset multi-site corporate tender demo."""
+    if not reset:
+        existing = [d for d in deal_engine.list_deals(include_demo=True) if d["is_demo"]]
+        if existing:
+            return deal_engine.get_deal(existing[0]["id"])
+    raw = rfq.build_sample_rfq_xlsx()
+    parsed = rfq.parse_rfq("sample_rfq_120.xlsx", raw, default_site="Cyber City Gurugram")
+    deal = deal_engine.create_deal(
+        title="Acme India — Q4 IT Refresh Tender (120 Assets, 3 Sites)",
+        raw_lines=parsed["lines"],
+        assets=parsed["assets"],
+        client_name="Acme Corp India (Sample Demo)",
+        client_gstin="07AABCA1234F1Z5",
+        is_demo=True,
+        target_margin_pct=0.22,
+        include_epr=True,
+        wipe_mode="offsite",
+        bid_mode="target",
+        warnings=parsed["warnings"],
+        notes="Synthetic 3-site demo tender (Gurugram, Noida, Pune). Safe to explore.",
+    )
+    return deal
+
+
+@app.get("/api/deals/demo/sample.xlsx")
+def deals_demo_xlsx():
+    return Response(
+        rfq.build_sample_rfq_xlsx(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="sample_rfq_120.xlsx"'},
+    )
+
+
+@app.post("/api/deals/upload")
+async def deals_upload(
+    file: UploadFile = File(...),
+    title: str = Form("Corporate ITAD Tender"),
+    client_name: str = Form(""),
+    client_gstin: str = Form(""),
+    default_site: str = Form("New Delhi"),
+    include_epr: bool = Form(True),
+    wipe_mode: str = Form("offsite"),
+    target_margin_pct: float = Form(0.22),
+    x_admin_token: str = Header(default=""),
+):
+    _admin(x_admin_token)
+    raw = await file.read(MAX_BYTES + 1)
+    if len(raw) > MAX_BYTES:
+        raise HTTPException(413, "RFQ file must be under 10 MB.")
+    try:
+        parsed = await run_in_threadpool(rfq.parse_rfq, file.filename or "rfq.xlsx", raw, default_site)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:
+        raise HTTPException(400, f"Could not parse RFQ file: {str(e)[:120]}")
+    deal = await run_in_threadpool(
+        deal_engine.create_deal,
+        title or (file.filename or "Corporate ITAD Tender"),
+        parsed["lines"],
+        parsed["assets"],
+        client_name,
+        client_gstin,
+        False,
+        target_margin_pct,
+        include_epr,
+        "active",
+        wipe_mode,
+        "target",
+        parsed["warnings"],
+        f"Imported from {file.filename} ({parsed['sheet']}, {parsed['row_count']} rows)",
+    )
+    return deal
+
+
+@app.get("/api/deals/{deal_id}")
+def deal_get(deal_id: str, x_admin_token: str = Header(default="")):
+    return _require_deal(deal_id, x_admin_token)
+
+
+class DealConfigIn(BaseModel):
+    bid_mode: str | None = None
+    target_margin_pct: float | None = Field(default=None, ge=0.0, le=0.65)
+    include_epr: bool | None = None
+    epr_mode: str | None = None
+    wipe_mode: str | None = None
+    line_updates: list[dict] | None = None
+
+
+@app.put("/api/deals/{deal_id}/config")
+def deal_config_put(deal_id: str, body: DealConfigIn, x_admin_token: str = Header(default="")):
+    _require_deal(deal_id, x_admin_token)
+    updated = deal_engine.reprice_deal(
+        deal_id,
+        bid_mode=body.bid_mode,
+        target_margin_pct=body.target_margin_pct,
+        include_epr=body.include_epr,
+        epr_mode=body.epr_mode,
+        wipe_mode=body.wipe_mode,
+        line_updates=body.line_updates,
+    )
+    if not updated:
+        raise HTTPException(404, "Deal not found.")
+    return updated
+
+
+class DealStatusIn(BaseModel):
+    status: str
+
+
+@app.put("/api/deals/{deal_id}/status")
+def deal_status_put(deal_id: str, body: DealStatusIn, x_admin_token: str = Header(default="")):
+    _require_deal(deal_id, x_admin_token)
+    try:
+        return deal_engine.update_status(deal_id, body.status)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/deals/{deal_id}/export/buyer.xlsx")
+def deal_export_buyer_xlsx(deal_id: str, x_admin_token: str = Header(default="")):
+    deal = _require_deal(deal_id, x_admin_token)
+    return Response(
+        exports.render_buyer_xlsx(deal),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="reway-bid-{deal["ref_code"]}.xlsx"'},
+    )
+
+
+@app.get("/api/deals/{deal_id}/export/proposal.pdf")
+def deal_export_proposal_pdf(deal_id: str, x_admin_token: str = Header(default="")):
+    deal = _require_deal(deal_id, x_admin_token)
+    return Response(
+        exports.render_proposal_pdf(deal),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="reway-proposal-{deal["ref_code"]}.pdf"'},
+    )
+
+
+@app.get("/api/deals/{deal_id}/export/memo.pdf")
+def deal_export_memo_pdf(deal_id: str, x_admin_token: str = Header(default="")):
+    deal = _require_deal(deal_id, x_admin_token)
+    return Response(
+        exports.render_internal_memo_pdf(deal),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="reway-internal-memo-{deal["ref_code"]}.pdf"'},
+    )
+
+
+@app.get("/api/deals/{deal_id}/export/brsr.csv")
+def deal_export_brsr_csv(deal_id: str, x_admin_token: str = Header(default="")):
+    deal = _require_deal(deal_id, x_admin_token)
+    return Response(
+        certificates.render_brsr_csv(deal["id"]),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="reway-brsr-scope3-{deal["ref_code"]}.csv"'},
+    )
+
+
+# ---------------- Bid-to-Cert B2B: Audit Ledger & Certificates ----------------
+@app.get("/api/deals/{deal_id}/audit")
+def deal_audit(deal_id: str, x_admin_token: str = Header(default="")):
+    deal = _require_deal(deal_id, x_admin_token)
+    return {
+        "reconciliation": audit.reconciliation(deal["id"]),
+        "slips": audit.list_slips(deal["id"]),
+        "certificates": certificates.list_certificates(deal["id"]),
+    }
+
+
+@app.get("/api/deals/{deal_id}/assets")
+def deal_assets_get(deal_id: str, status: str = "", x_admin_token: str = Header(default="")):
+    deal = _require_deal(deal_id, x_admin_token)
+    return audit.list_assets(deal["id"], status_filter=status)
+
+
+class AssetUpsertIn(BaseModel):
+    serial_no: str = Field(min_length=1, max_length=80)
+    category: str = "laptop"
+    model: str = ""
+    site: str = "New Delhi"
+    status: str = "picked_up"
+    asset_tag: str = ""
+    drive_serial: str = ""
+    intake_weight_kg: float | None = Field(default=None, ge=0, le=50000)
+    notes: str = ""
+
+
+@app.post("/api/deals/{deal_id}/assets")
+def deal_assets_upsert(deal_id: str, body: AssetUpsertIn, x_admin_token: str = Header(default="")):
+    _require_deal(deal_id, x_admin_token)
+    try:
+        return audit.upsert_asset(
+            deal_id, body.serial_no, body.category, body.model, body.site,
+            body.status, body.asset_tag, body.drive_serial, body.intake_weight_kg, body.notes,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+class ShredIn(BaseModel):
+    serial_no: str = Field(min_length=1, max_length=80)
+    method: str = "Physical Shredding (DIN 66399 H-4)"
+    ref: str = ""
+
+
+@app.post("/api/deals/{deal_id}/assets/shred")
+def deal_asset_shred(deal_id: str, body: ShredIn, x_admin_token: str = Header(default="")):
+    _require_deal(deal_id, x_admin_token)
+    try:
+        return audit.record_shred(deal_id, body.serial_no, body.method, body.ref)
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.get("/api/deals/{deal_id}/sample-wipe.csv")
+def deal_sample_wipe_csv(deal_id: str, x_admin_token: str = Header(default="")):
+    deal = _require_deal(deal_id, x_admin_token)
+    return Response(
+        audit.build_sample_wipe_csv(deal["id"]),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="blancco-sample-{deal["ref_code"]}.csv"'},
+    )
+
+
+@app.post("/api/deals/{deal_id}/wipe-log")
+async def deal_wipe_log_upload(deal_id: str, file: UploadFile = File(...), x_admin_token: str = Header(default="")):
+    _require_deal(deal_id, x_admin_token)
+    data = await file.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise HTTPException(413, "File must be under 10 MB.")
+    try:
+        return audit.ingest_wipe_log(deal_id, file.filename or "wipe.csv", data)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+class WeighbridgeIn(BaseModel):
+    site: str = ""
+    slip_no: str = ""
+    gross_kg: float = Field(default=0.0, ge=0, le=500000)
+    tare_kg: float = Field(default=0.0, ge=0, le=500000)
+    net_kg: float = Field(default=0.0, ge=0, le=500000)
+    ocr_raw: str = ""
+
+
+@app.post("/api/deals/{deal_id}/weighbridge")
+def deal_weighbridge_add(deal_id: str, body: WeighbridgeIn, x_admin_token: str = Header(default="")):
+    _require_deal(deal_id, x_admin_token)
+    try:
+        return audit.add_weighbridge_slip(deal_id, body.site, body.slip_no, body.gross_kg, body.tare_kg, body.net_kg, body.ocr_raw)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/deals/{deal_id}/weighbridge/ocr")
+async def deal_weighbridge_ocr(deal_id: str, file: UploadFile = File(...), x_admin_token: str = Header(default="")):
+    _require_deal(deal_id, x_admin_token)
+    data = await file.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise HTTPException(413, "Image must be under 10 MB.")
+    try:
+        raw_text = await run_in_threadpool(read_document_text, data)
+        parsed = audit.parse_weighbridge_text(raw_text)
+        return {**parsed, "ocr_raw": raw_text[:500]}
+    except Exception as e:
+        raise HTTPException(503, f"OCR unavailable: {str(e)[:100]}")
+
+
+class IssueCertIn(BaseModel):
+    cert_type: str = "dpdp_cod"
+    issued_by: str = "Reway Compliance"
+
+
+@app.post("/api/deals/{deal_id}/certificates")
+def deal_issue_cert(deal_id: str, body: IssueCertIn, x_admin_token: str = Header(default="")):
+    _require_deal(deal_id, x_admin_token)
+    try:
+        return certificates.issue_certificate(deal_id, body.cert_type, body.issued_by)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/certificates/{cert_id}/pdf")
+def cert_pdf(cert_id: str, request: Request):
+    cert = certificates.get_certificate(cert_id)
+    if not cert:
+        raise HTTPException(404, "Certificate not found.")
+    verify_url = str(request.base_url).rstrip("/") + f"/verify/{cert_id}"
+    return Response(
+        certificates.render_certificate_pdf(cert_id, verify_url),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{cert["batch_no"]}.pdf"'},
+    )
+
+
+@app.get("/api/verify/{cert_id}")
+def verify_cert_api(cert_id: str):
+    res = certificates.public_verify(cert_id)
+    if not res:
+        raise HTTPException(404, "Certificate not found.")
+    return res
+
+
+@app.get("/verify/{cert_id}")
+def verify_cert_page(cert_id: str):
+    return FileResponse(STATIC / "verify.html")
+
+
+# ---------------- Bid-to-Cert B2B: Actual-vs-Bid Calibration ----------------
+class ActualIn(BaseModel):
+    category: str
+    actual_qty: int = Field(ge=0, le=100000)
+    actual_kg: float = Field(ge=0, le=500000)
+    actual_realized_inr: float = Field(ge=0, le=100_000_000)
+    actual_logistics_inr: float = Field(default=0.0, ge=0, le=10_000_000)
+    actual_wipe_inr: float = Field(default=0.0, ge=0, le=10_000_000)
+    notes: str = Field(default="", max_length=200)
+
+
+@app.post("/api/deals/{deal_id}/actuals")
+def deal_actual_add(deal_id: str, body: ActualIn, x_admin_token: str = Header(default="")):
+    _require_deal(deal_id, x_admin_token)
+    try:
+        return calibration.record_actual(
+            deal_id, body.category, body.actual_qty, body.actual_kg,
+            body.actual_realized_inr, body.actual_logistics_inr, body.actual_wipe_inr, body.notes,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/deals/{deal_id}/actuals")
+def deal_actuals_get(deal_id: str, x_admin_token: str = Header(default="")):
+    _require_deal(deal_id, x_admin_token)
+    return calibration.variance_report(deal_id)
+
+
+@app.get("/api/calibration")
+def calibration_overview(x_admin_token: str = Header(default="")):
+    _admin(x_admin_token)
+    return calibration.variance_report(None)

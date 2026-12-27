@@ -120,12 +120,15 @@ _BRAND_TOKENS = {"dell", "hp", "lenovo", "apple", "samsung", "google", "cisco", 
 def find_price_book(category: str, query: str) -> dict | None:
     """Best price-book row whose model tokens are all present in the query (longest match wins).
     Falls back to brandless match (e.g. 'Latitude 5420' -> 'Dell Latitude 5420') if >=2 non-brand tokens match
-    and no conflicting brand appears in the query.
+    and no conflicting brand appears in the query. Skips US ESTIMATE placeholder rows unless opted in.
     """
+    allow_est = os.getenv("REWAY_ALLOW_ESTIMATE_PRICEBOOK", "") == "1"
     qt = _tokens(query)
     q_brands = qt & _BRAND_TOKENS
     best, best_score = None, (0, 0)
     for row in store.price_book_rows(category):
+        if not allow_est and str(row.get("source") or "").startswith("ESTIMATE"):
+            continue
         mt = _tokens(row["model"])
         if not mt:
             continue
@@ -192,9 +195,9 @@ class OpenLookup:
         if self._search:
             return self._search(q)
         from ddgs import DDGS
-        for backend in ("google", "yahoo", "auto"):   # DDGS backends are flaky; try a few
+        for backend in ("auto", "duckduckgo", "bing", "google"):   # DDGS backends are flaky; try a few with India locale
             try:
-                return DDGS().text(q, max_results=8, backend=backend)
+                return DDGS(timeout=10).text(q, max_results=8, region="in-en", backend=backend)
             except Exception:
                 continue
         return []

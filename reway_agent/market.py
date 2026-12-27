@@ -8,15 +8,17 @@ The LLM only labels candidates that code found on real pages; it never writes a 
 URL, so the claim "N second-hand listings, median Rs X" can be checked by a person. Results are cached (store.py).
 """
 import html
+import ipaddress
 import json
 import re
+import socket
 import statistics
 import threading
 import time
 import urllib.robotparser
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 MAX_PAGES, PER_DOMAIN, PAGE_TIMEOUT, MAX_BYTES = 8, 2, 6, 4_000_000
@@ -80,11 +82,80 @@ _robots: dict[str, urllib.robotparser.RobotFileParser | None] = {}
 _robots_lock = threading.Lock()
 
 
+_ACCESSORY_CATS = frozenset({
+    "charger", "cpu_fan", "power_supply", "ram", "hard_disk", "keyboard_mouse",
+    "optical_drive", "pc_cabinet", "cartridge", "copper_cable", "copper_scrap", "aluminium_scrap",
+})
+_ACCESSORY_WORD = re.compile(
+    r"\b(adapter|adaptor|charger|battery|cable|cord|case|cover|sleeve|bag|pouch|skin|"
+    r"screen guard|tempered glass|keyboard|mouse|stylus|dock|stand|mount|bracket|"
+    r"motherboard|hinge|fan|heatsink|replacement (?:screen|display|panel|battery)|for sale part|spare part|remote)\b",
+    re.I,
+)
+
+
+def _is_safe_url(url: str) -> bool:
+    """Reject non-HTTP(S) schemes and private/loopback/link-local hosts (SSRF guard)."""
+    try:
+        p = urlparse(url)
+    except ValueError:
+        return False
+    if p.scheme not in ("http", "https") or not p.hostname:
+        return False
+    host = p.hostname.strip().lower()
+    if host in ("localhost",) or host.endswith(".local") or host.endswith(".internal"):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+        return not (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified)
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except socket.gaierror:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            return False
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
+            return False
+    return True
+
+
+def _safe_get(url: str, headers: dict, timeout: float, max_bytes: int = 0) -> tuple[int, str, str]:
+    """GET with SSRF-checked hops (max 3 redirects). Returns (status_code, content_type, text)."""
+    import httpx
+    cur = url
+    for _ in range(4):
+        if not _is_safe_url(cur):
+            return 0, "", ""
+        with httpx.stream("GET", cur, headers=headers, timeout=timeout, follow_redirects=False) as r:
+            if r.status_code in (301, 302, 303, 307, 308):
+                loc = r.headers.get("location", "")
+                if not loc:
+                    return r.status_code, "", ""
+                cur = urljoin(cur, loc)
+                continue
+            ctype = r.headers.get("content-type", "")
+            buf = b""
+            for chunk in r.iter_bytes():
+                buf += chunk
+                if max_bytes and len(buf) > max_bytes:
+                    break
+            return r.status_code, ctype, buf.decode(r.encoding or "utf-8", errors="ignore")
+    return 0, "", ""
+
+
 def allowed(url: str) -> bool:
     """Respect the site's robots.txt for generic crawlers. Unreachable robots.txt = allowed (standard behaviour)."""
-    import httpx
-    host = urlparse(url).netloc
-    if host in SKIP_HOSTS:
+    p = urlparse(url)
+    host = p.netloc.lower()
+    bare = host.removeprefix("www.")
+    if host in SKIP_HOSTS or bare in SKIP_HOSTS or not _is_safe_url(url):
         return False
     with _robots_lock:
         if host in _robots:
@@ -92,8 +163,9 @@ def allowed(url: str) -> bool:
             return True if rp is None else rp.can_fetch("*", url)
     rp: urllib.robotparser.RobotFileParser | None = urllib.robotparser.RobotFileParser()
     try:
-        r = httpx.get(f"https://{host}/robots.txt", headers={"User-Agent": UA}, timeout=4, follow_redirects=True)
-        rp.parse(r.text.splitlines() if r.status_code == 200 else [])
+        scheme = p.scheme if p.scheme in ("http", "https") else "https"
+        code, _, text = _safe_get(f"{scheme}://{host}/robots.txt", {"User-Agent": UA}, timeout=4, max_bytes=200_000)
+        rp.parse(text.splitlines() if code == 200 else [])
     except Exception:
         rp = None
     with _robots_lock:
@@ -104,18 +176,14 @@ def allowed(url: str) -> bool:
 
 
 def fetch(url: str) -> str:
-    import httpx
     try:
-        with httpx.stream("GET", url, headers={"User-Agent": UA, "Accept-Language": "en-IN,en;q=0.9"},
-                          timeout=PAGE_TIMEOUT, follow_redirects=True) as r:
-            if r.status_code != 200 or "html" not in r.headers.get("content-type", "html"):
-                return ""
-            buf = b""
-            for chunk in r.iter_bytes():
-                buf += chunk
-                if len(buf) > MAX_BYTES:
-                    break
-            return buf.decode(r.encoding or "utf-8", errors="ignore")
+        code, ctype, text = _safe_get(
+            url, {"User-Agent": UA, "Accept-Language": "en-IN,en;q=0.9"},
+            timeout=PAGE_TIMEOUT, max_bytes=MAX_BYTES,
+        )
+        if code != 200 or "html" not in (ctype or "html"):
+            return ""
+        return text
     except Exception:
         return ""
 
@@ -164,7 +232,7 @@ def candidates(text: str, lo: float = 200, hi: float = 2_000_000, limit: int = 4
 _USED_WORDS = re.compile(r"refurb|renewed|second[ -]?hand|pre[ -]?owned|used|old\b|open[ -]?box", re.I)
 
 
-def structured_offers(raw: str) -> list[dict]:
+def structured_offers(raw: str, site: str = "") -> list[dict]:
     """schema.org Product offers embedded by the shop itself (JSON-LD): [{name, price, condition}]."""
     out = []
     for m in re.finditer(r"(?is)<script[^>]*application/ld\+json[^>]*>(.*?)</script>", raw):
@@ -186,23 +254,31 @@ def structured_offers(raw: str) -> list[dict]:
                 for o in (offers if isinstance(offers, list) else [offers]):
                     if not isinstance(o, dict):
                         continue
-                    cur = str(o.get("priceCurrency") or "INR").upper()
+                    cur = str(o.get("priceCurrency") or "").strip().upper()
+                    if not cur and not site.endswith(".in"):
+                        continue
+                    if cur and cur != "INR":
+                        continue
                     try:
                         price = float(str(o.get("price") or o.get("lowPrice") or "").replace(",", ""))
                     except ValueError:
                         continue
-                    if cur == "INR" and price > 0:
+                    if price > 0:
                         out.append({"name": " ".join(str(d.get("name", "")).split())[:160], "price": price,
                                     "condition": str(o.get("itemCondition") or d.get("itemCondition") or "").rsplit("/", 1)[-1]})
             stack += [v for v in d.values() if isinstance(v, (dict, list))]
     return out
 
 
-def name_matches(product: str, name: str, generic: bool) -> bool:
+def name_matches(product: str, name: str, generic: bool, category: str = "") -> bool:
     """Code-only check that a listing's product name is this product (exact model) or this kind of product (generic)."""
     n = name.lower()
+    if category not in _ACCESSORY_CATS and _ACCESSORY_WORD.search(name):
+        if not any(w in product.lower() for w in ("keyboard", "mouse", "charger", "battery", "fan", "adapter", "cable")):
+            return False
     if generic:
-        return any(w in n for w in re.findall(r"[a-z]{2,}", product.lower()) if w not in {"inch", "ton", "single", "door"})
+        toks = [w for w in re.findall(r"[a-z]{2,}", product.lower()) if w not in {"inch", "ton", "single", "door", "wifi"}]
+        return any(re.search(rf"\b{re.escape(w)}\b", n) for w in toks)
     words = set(re.findall(r"[a-z0-9]+", n))
     if not all(t in words for t in model_tokens(product)) or not anchored(product, name):
         return False
@@ -342,27 +418,33 @@ def research(product: str, category: str, llm, search=web_search, fetcher=fetch,
     with ThreadPoolExecutor(len(qs)) as ex:
         results = [r for rs in ex.map(search, qs) for r in (rs or [])]
     t_search = time.time()
-    urls, per = [], {}
+    candidates_urls, per = [], {}
     for r in results:
         u = str(r.get("href", ""))
-        host = urlparse(u).netloc
-        if not u.startswith("http") or u in urls or per.get(host, 0) >= PER_DOMAIN:
+        host = urlparse(u).netloc.lower().removeprefix("www.")
+        if not u.startswith("http") or "aclick" in u or "google.com/url" in u or u in candidates_urls or per.get(host, 0) >= PER_DOMAIN:
             continue
-        urls.append(u)
+        candidates_urls.append(u)
         per[host] = per.get(host, 0) + 1
-    urls = [u for u in urls if (robots or allowed)(u)][:MAX_PAGES]
-    with ThreadPoolExecutor(8) as ex:
-        raws = list(ex.map(fetcher, urls))
+    check_fn = robots or allowed
+    urls = []
+    for u in candidates_urls:
+        if check_fn(u):
+            urls.append(u)
+            if len(urls) >= MAX_PAGES:
+                break
+    with ThreadPoolExecutor(max(1, len(urls))) as ex:
+        raws = list(ex.map(fetcher, urls)) if urls else []
     pages, listings = [], []
     for u, raw in zip(urls, raws):
         if not raw:
             continue
-        site = urlparse(u).netloc.removeprefix("www.")
+        site = urlparse(u).netloc.lower().removeprefix("www.")
         title, text = page_text(raw)
         found = 0
-        for o in structured_offers(raw):                # 1) the shop's own structured product data: no LLM needed
+        for o in structured_offers(raw, site):          # 1) the shop's own structured product data: no LLM needed
             kind = listing_kind(o["condition"], o["name"], u)
-            if kind and name_matches(product, o["name"], generic) and 200 <= o["price"] <= 2_000_000:
+            if kind and name_matches(product, o["name"], generic, category) and 200 <= o["price"] <= 2_000_000:
                 listings.append({"price_inr": o["price"], "kind": kind, "site": site, "url": u, "title": o["name"],
                                  "context": f"{o['name']} | {o['condition'] or 'condition not stated'}", "method": "structured"})
                 found += 1
@@ -371,8 +453,8 @@ def research(product: str, category: str, llm, search=web_search, fetcher=fetch,
             if c:
                 pages.append({"url": u, "site": site, "title": title, "cands": c})
     t_fetch = time.time()
-    # 2) pages without structured data: an open LLM labels the prices found in their text (only if still short of listings)
-    if llm is not None and pages and len(listings) < 2 * MIN_LISTINGS:
+    # 2) pages without structured data: an open LLM labels the prices found in their text (only if still short of listings and within budget)
+    if llm is not None and pages and len(listings) < 2 * MIN_LISTINGS and (time.time() - t0) < 18.0:
         listings += [dict(x, method="text") for x in _label(llm, product, generic, pages)]
     rep = analyse(listings)
     rep["timing"] = {"search": round(t_search - t0, 1), "fetch": round(t_fetch - t_search, 1), "label": round(time.time() - t_fetch, 1)}

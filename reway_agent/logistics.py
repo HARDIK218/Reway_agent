@@ -23,8 +23,10 @@ NCR_RADIUS_KM = 65.0
 # Fast built-in coordinates for common Delhi NCR hubs, PIN prefixes, and major Indian cities.
 KNOWN_PLACES: dict[str, tuple[float, float, str]] = {
     "rajendra nagar": (28.6357, 77.1810, "Rajender Nagar, New Delhi"),
+    "rajender nagar": (28.6357, 77.1810, "Rajender Nagar, New Delhi"),
     "rajinder nagar": (28.6357, 77.1810, "Rajender Nagar, New Delhi"),
     "110060": (28.6357, 77.1810, "Rajender Nagar, New Delhi (110060)"),
+    "110005": (28.6519, 77.1909, "Karol Bagh, New Delhi (110005)"),
     "karol bagh": (28.6519, 77.1909, "Karol Bagh, New Delhi"),
     "connaught place": (28.6315, 77.2167, "Connaught Place, New Delhi"),
     "110001": (28.6315, 77.2167, "Central Delhi (110001)"),
@@ -38,12 +40,18 @@ KNOWN_PLACES: dict[str, tuple[float, float, str]] = {
     "110085": (28.7495, 77.0565, "Rohini, New Delhi (110085)"),
     "janakpuri": (28.6219, 77.0878, "Janakpuri, New Delhi"),
     "saket": (28.5245, 77.2066, "Saket, New Delhi"),
+    "new delhi": (28.6139, 77.2090, "New Delhi"),
+    "delhi": (28.6139, 77.2090, "New Delhi"),
     "cyber city": (28.4950, 77.0888, "DLF Cyber City, Gurugram"),
     "gurugram": (28.4595, 77.0266, "Gurugram, Haryana"),
     "gurgaon": (28.4595, 77.0266, "Gurugram, Haryana"),
     "122002": (28.4950, 77.0888, "Gurugram (122002)"),
+    "122001": (28.4595, 77.0266, "Gurugram (122001)"),
+    "122018": (28.4089, 77.0422, "Gurugram Sohna Rd (122018)"),
     "manesar": (28.3596, 76.9424, "IMT Manesar, Haryana"),
     "noida sector 62": (28.6279, 77.3649, "Sector 62, Noida"),
+    "sector 62, noida": (28.6279, 77.3649, "Sector 62, Noida"),
+    "sector 62": (28.6279, 77.3649, "Sector 62, Noida"),
     "noida": (28.5355, 77.3910, "Noida, Uttar Pradesh"),
     "201301": (28.5700, 77.3260, "Noida (201301)"),
     "201309": (28.6279, 77.3649, "Sector 62, Noida (201309)"),
@@ -95,6 +103,10 @@ def geocode(query: str) -> tuple[float, float, str] | None:
     if not q:
         return None
     low = q.lower()
+    # Exact 6-digit PIN match wins over broader city names (keeps geocode idempotent on formatted labels).
+    for pin in re.findall(r"\b\d{6}\b", low):
+        if pin in KNOWN_PLACES:
+            return KNOWN_PLACES[pin]
     # Longest known-place match wins (so "noida sector 62" beats "noida").
     for key in sorted(KNOWN_PLACES, key=len, reverse=True):
         if re.search(rf"\b{re.escape(key)}\b", low):
@@ -118,10 +130,11 @@ def geocode(query: str) -> tuple[float, float, str] | None:
             res = (float(arr[0]["lat"]), float(arr[0]["lon"]), str(arr[0].get("display_name", q))[:100])
     except Exception as e:
         print("geocode failed:", repr(e)[:120])
-    with _geo_lock:
-        if len(_geo_cache) >= 256:
-            _geo_cache.clear()
-        _geo_cache[low] = res
+    if res is not None:              # never poison the cache with transient failures
+        with _geo_lock:
+            if len(_geo_cache) >= 256:
+                _geo_cache.clear()
+            _geo_cache[low] = res
     return res
 
 
@@ -227,6 +240,7 @@ def estimate(
 
     if km <= NCR_RADIUS_KM:
         vid, vlabel, base, inc_km, km_lo, km_hi, trucks = select_porter_vehicle(chargeable_kg)
+        loader_inr = loader_inr * trucks if include_loader else 0.0
         live = _porter_live_quote(resolved_label, lat, lon, vid) if trucks == 1 else None
         if live:
             dist_charge_lo = dist_charge_hi = max(0.0, live["fare_inr"] - base)

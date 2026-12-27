@@ -16,3 +16,4 @@ transformers
 # tests:
 pytest
 openpyxl>=3.1
+tzdata

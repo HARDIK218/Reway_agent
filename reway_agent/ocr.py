@@ -165,3 +165,37 @@ def get_reader(name: str | None = None):
     if name == "tesseract":
         return TesseractLabelReader() if shutil.which("tesseract") else NoOcr()
     return NoOcr()
+
+
+def read_document_text(image: bytes, prompt: str = "Transcribe all printed numbers, weights (gross, tare, net in kg), and slip/ticket numbers verbatim from this document photo.") -> str:
+    """Read raw text from a weighbridge slip / receipt photo using the active OCR backend (dedicated prompt for VLM/Claude)."""
+    rdr = get_reader()
+    if isinstance(rdr, TesseractLabelReader):
+        import pytesseract
+        from PIL import ImageOps
+        im = ImageOps.autocontrast(Image.open(io.BytesIO(image)).convert("L"))
+        if max(im.size) < 1600:
+            f = 1600 / max(im.size)
+            im = im.resize((int(im.width * f), int(im.height * f)), Image.LANCZOS)
+        return pytesseract.image_to_string(im, config="--psm 6")
+    if isinstance(rdr, VLMLabelReader):
+        body = {
+            "model": rdr.model,
+            "temperature": 0.0,
+            "max_tokens": 500,
+            "messages": [{"role": "user", "content": [
+                {"type": "image_url", "image_url": {"url": _prep_data_url(image)}},
+                {"type": "text", "text": prompt},
+            ]}],
+        }
+        headers = {"Authorization": f"Bearer {rdr.api_key}"} if rdr.api_key else {}
+        r = httpx.post(rdr.url, headers=headers, json=body, timeout=30.0)
+        r.raise_for_status()
+        return r.json()["choices"][0]["message"].get("content") or ""
+    if isinstance(rdr, ClaudeLabelReader):
+        resp = rdr.client.messages.create(
+            model=rdr.model, max_tokens=500,
+            messages=[{"role": "user", "content": [_prep(image), {"type": "text", "text": prompt}]}],
+        )
+        return "".join(b.text for b in resp.content if getattr(b, "type", "") == "text")
+    raise RuntimeError("OCR unavailable: install tesseract or configure a VLM/Claude API key")

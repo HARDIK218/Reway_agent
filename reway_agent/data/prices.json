@@ -20,8 +20,6 @@
  },
  "processing_usd_per_kg": 0.25,
  "uncertainty": 0.35,
- "recycle_co2_avoided_kg_per_kg": 1.2,
- "reuse_embodied_co2_fraction": 0.6,
  "data_wipe_usd_per_unit": 1.5,
  "price_sources": {
   "Au": "World Bank Pink Sheet, mean of last 3 months to 2026M11 (latest 3821 per troy oz)",

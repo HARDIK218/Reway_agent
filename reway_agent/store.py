@@ -22,7 +22,8 @@ def _conn() -> sqlite3.Connection:
                  logistics_low REAL, logistics_high REAL)""")
     cols = {r[1] for r in c.execute("PRAGMA table_info(leads)").fetchall()}
     for col, spec in (("pickup_location", "TEXT DEFAULT ''"), ("distance_km", "REAL"),
-                      ("logistics_vehicle", "TEXT DEFAULT ''"), ("logistics_low", "REAL"), ("logistics_high", "REAL")):
+                      ("logistics_vehicle", "TEXT DEFAULT ''"), ("logistics_low", "REAL"), ("logistics_high", "REAL"),
+                      ("currency", "TEXT DEFAULT 'USD'"), ("total_low_inr", "REAL"), ("total_high_inr", "REAL")):
         if col not in cols:
             c.execute(f"ALTER TABLE leads ADD COLUMN {col} {spec}")
     return c
@@ -41,13 +42,16 @@ def get_quote(quote_id: str) -> Quote | None:
 
 def save_lead(lead: LeadIn, q: Quote) -> int:
     with _conn() as c:
+        low_inr = round(q.total_low_usd * q.fx_rate, 2)
+        high_inr = round(q.total_high_usd * q.fx_rate, 2)
         cur = c.execute(
             "INSERT INTO leads (created, quote_id, name, email, company, phone, notes, total_low, total_high, "
-            "pickup_location, distance_km, logistics_vehicle, logistics_low, logistics_high) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "pickup_location, distance_km, logistics_vehicle, logistics_low, logistics_high, currency, total_low_inr, total_high_inr) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (datetime.now(timezone.utc).isoformat(timespec="seconds"), lead.quote_id, lead.name, lead.email,
              lead.company, lead.phone, lead.notes, q.total_low_usd, q.total_high_usd,
-             lead.pickup_location, lead.distance_km, lead.logistics_vehicle, lead.logistics_low_inr, lead.logistics_high_inr))
+             lead.pickup_location, lead.distance_km, lead.logistics_vehicle, lead.logistics_low_inr, lead.logistics_high_inr,
+             q.currency, low_inr, high_inr))
         return cur.lastrowid
 
 

@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Certificate Verification — Reway</title>
+<link rel="stylesheet" href="/static/styles.css?v=20261227g">
+</head>
+<body>
+<div class="verify-shell">
+  <div class="verify-top">
+    <a class="brand" href="/" style="border:0;margin:0;padding:0;">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+      </div>
+      <span class="brand-name">Reway</span>
+    </a>
+    <a href="/" class="btn sec sm">Open portal</a>
+  </div>
+  <div id="verify-card" class="card">
+    <div class="mut">Verifying certificate…</div>
+  </div>
+</div>
+
+<script>
+(async () => {
+  const card = document.getElementById("verify-card");
+  const certId = window.location.pathname.split("/").filter(Boolean).pop();
+  const el = (tag, props = {}, ...kids) => {
+    const e = document.createElement(tag);
+    Object.assign(e, props);
+    kids.forEach(k => { if (k !== null && k !== undefined && k !== "") e.append(k); });
+    return e;
+  };
+  try {
+    const r = await fetch("/api/verify/" + encodeURIComponent(certId));
+    if (!r.ok) throw new Error("Certificate not found.");
+    const d = await r.json();
+    const ok = d.valid && d.hash_match;
+    const rows = [
+      ["Certificate type", d.title],
+      ["Batch number", d.batch_no],
+      ["Deal reference", d.deal_ref],
+      ["Client", d.client_name],
+      ["Issued at", String(d.issued_at || "").slice(0, 19).replace("T", " ") + " UTC"],
+      ["Assets covered", `${d.asset_count} (${d.sanitized_count} sanitized, ${d.pending_wipe_count} pending)`],
+      ["Total weight", `${Number(d.total_weight_kg || 0).toLocaleString("en-IN")} kg`],
+      ["Weight variance", d.weight_variance_pct == null ? "—" : `${d.weight_variance_pct > 0 ? "+" : ""}${d.weight_variance_pct}%`],
+      ["CO2e avoided", `${Math.round(d.co2_avoided_low_kg || 0).toLocaleString()}–${Math.round(d.co2_avoided_high_kg || 0).toLocaleString()} kg`],
+      ["Audit log chain", d.audit_chain_valid ? "Verified" : "Check required"],
+      ["SHA-256 digest", d.sha256_hash],
+    ];
+    card.replaceChildren(
+      el("div", { className: "card-head" },
+        el("h2", { textContent: ok ? "Certificate verified" : "Integrity check failed" }),
+        el("span", { className: "tag dot " + (ok ? "" : "hz"), textContent: ok ? "Verified" : "Mismatch" })
+      ),
+      ...rows.map(([k, v]) =>
+        el("div", { className: "ticket-row" },
+          el("span", { className: "mut", textContent: k }),
+          el("b", { className: "num " + (k === "SHA-256 digest" ? "mono" : ""), style: "text-align:right;word-break:break-all;", textContent: String(v ?? "—") })
+        )
+      ),
+      d.pending_wipe_count > 0
+        ? el("div", { className: "note warn" }, el("span", { textContent: `${d.pending_wipe_count} asset(s) are still pending sanitization.` }))
+        : "",
+      el("div", { style: "margin-top:14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;" },
+        el("span", { className: "mut", style: "font-size:11.5px;", textContent: "Serial numbers, pricing, and commercial terms are redacted on this public record." }),
+        el("a", { href: `/api/certificates/${encodeURIComponent(d.cert_id)}/pdf`, className: "btn sec sm", textContent: "Download PDF" })
+      )
+    );
+  } catch (e) {
+    card.replaceChildren(el("h2", { textContent: "Not found" }), el("div", { className: "mut", textContent: e.message }));
+  }
+})();
+</script>
+</body>
+</html>

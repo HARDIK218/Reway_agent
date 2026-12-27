@@ -1,83 +1,55 @@
-# Reway Instant Quote (prototype)
+# Reway Bid-to-Cert (India B2B ITAD Deal Desk & Compliance Vault)
 
-Upload photos of old IT equipment, then get a detected inventory, value range, CO2e estimate, compliance preview and a PDF report. A lead form sends the sales team a qualified inventory.
+Reway turns messy multi-site corporate Excel/CSV IT asset tenders into **margin-safe bids** (live India second-hand resale + metal recovery + editable CPCB EPR credits − refurb − wipe − multi-site logistics) and closes won deals with **DPDP May 2027 & SEBI BRSR Core QR-verifiable certificates**.
 
-## Run
+The original photo/chat **Quick Lot Estimate** workflow is preserved as a secondary tab.
+
+## Quick Start
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-cp .env.example .env            # set REWAY_DETECTOR / ANTHROPIC_API_KEY / ADMIN_TOKEN
-.venv/bin/uvicorn reway_agent.app:app --reload
+cp .env.example .env       # set ADMIN_TOKEN (long random string) and GROQ_API_KEY
+./run.sh                   # http://localhost:8000  (or: docker compose up --build)
+```
+
+Open **http://localhost:8000** and click **Load Sample 120-Asset Tender** (no login needed for the synthetic demo). Connect your `ADMIN_TOKEN` via **Staff Portal** to upload private corporate RFQs, edit CPCB EPR rates, import multi-tab `.xlsx` master rate cards, view leads, or trigger live market refreshes.
+
+## Key Capabilities
+
+1. **Deals & RFQ Desk (`rfq.py`, `deal_engine.py`, `epr.py`, `exports.py`)**
+   - Parses messy `.xlsx` / `.csv` asset registers (ServiceNow, Intune, ManageEngine, tally sheets), grouping lines for pricing while preserving serial numbers for DPDP reconciliation.
+   - True Deal P&L in **INR**: Resale / Rate-card floor + editable CPCB Schedule-I EPR credits (`epr_rates` SQLite table) − refurb − on-site/off-site/shred wipe − **per-site freight** (Porter NCR / B2B Surface PTL to Rajender Nagar HQ).
+   - 3 Bid Tiers (*Aggressive 10%*, *Target 22%*, *Safe 32%*) + 4 downside stress tests.
+   - **Allowlisted buyer-safe exports** (`.xlsx` bid sheet + Proposal PDF) never leak margins, internal costs, EPR internals, or source sheet names. Confidential Internal Deal Memo PDF keeps the full waterfall.
+2. **Audit Ledger & DPDP/BRSR Closure Pack (`audit.py`, `certificates.py`, `/verify/{cert_id}`)**
+   - Serialized asset ledger (`expected → wiped / shredded / missing / extra`), Blancco/BitRaser/generic wipe CSV ingestion, weighbridge slip recording/OCR, and append-only SHA-256 hash-chained audit events.
+   - Flags pending data-bearing serials and >±10% weighbridge variance before certification.
+   - Issues ReportLab PDFs with **QR codes** linking to the redacted public `/verify/{cert_id}` authenticity page, plus SEBI BRSR Core Scope 3 Cat. 5 CSV.
+3. **Actuals & Calibration (`calibration.py`)**
+   - Tracks real intake weights, realized resale/scrap proceeds, and actual freight/wipe costs against bid baselines, surfacing >±10% variance calibration suggestions.
+4. **Quick Lot Estimate (legacy tab)**
+   - Photo detection (`claude` → `vlm` → `owlv2` → `none`), label OCR (`claude` → `vlm` → `tesseract` → `none`), LangGraph conversational intake (`intake_graph.py`), live Indian second-hand market checks (`market.py` + nightly `refresh.py`), 60-item consolidated rate card (`ratecard.py`), CO2e ranges (`co2.py`), and India compliance rules (`compliance.py`).
+
+## Environment Variables
+
+| Variable | Purpose |
+|---|---|
+| `ADMIN_TOKEN` | Required (`X-Admin-Token`) for private deals, leads, EPR rate edits, `.xlsx` rate card import, price book, and manual market refresh |
+| `GROQ_API_KEY` | Enables LangGraph intake chat, Prompt Guard 2, and LLM fallback labelling in `market.py` |
+| `GEMINI_API_KEY` / `OPENAI_API_KEY` / `HF_TOKEN` / `REWAY_VLM_URL` | Optional OpenAI-compatible VLM backend for accurate photo detection & label OCR (replaces OWLv2/Tesseract) |
+| `ANTHROPIC_API_KEY` | Optional Claude vision/OCR/lookup backend (`REWAY_DETECTOR=claude`) |
+| `PORTER_API_KEY` | Optional live Porter Enterprise API quotes inside `logistics.py` |
+| `REWAY_ALLOW_ESTIMATE_PRICEBOOK=1` | Opt in to legacy US USD `ESTIMATE` rows in `price_book` (disabled by default so live India market + rate card govern) |
+
+## Tests
+
+```bash
 .venv/bin/python -m pytest -q
+node --check reway_agent/static/app.js
+node --check reway_agent/static/b2b.js
 ```
 
-Open http://localhost:8000.
+## Notes & Calibration
 
-## Running without any paid API (open-source stack)
-
-| Job | Open-source piece | Notes |
-|---|---|---|
-| Photo -> inventory | OWLv2 zero-shot (`pip install torch transformers`) | Counts boxes; cannot judge condition (the client answers that) |
-| Label photo -> model | Tesseract (`brew install tesseract`, `pip install pytesseract`) | Works on clean labels; always shown to the user to confirm |
-| Model -> weight, year | `ddgs` web search snippets (`REWAY_LOOKUP=open`) | Unofficial search scraping: can return nothing on a given try |
-| Model -> refurbished price | **Reway price book** (see below) | Search snippets rarely hold prices, so prices come only from Reway's own data. No entry means generic estimates |
-
-## Chat assistant (open-source model on Hugging Face)
-
-Customers can type what they know instead of filling the form. `agent.py` asks an open-source chat model (default `Qwen/Qwen2.5-7B-Instruct`
-through Hugging Face Inference Providers, `llm.py`) to emit JSON edits (`update_item` / `add_item` / `remove_item`), validated by pydantic;
-`engine.py` then re-prices. The model never sees prices or margins. Needs `HF_TOKEN` in `.env`; without it `/api/quote/{id}/chat` returns 503
-and the form still works. Model is swappable with `REWAY_LLM_MODEL`.
-
-## How a quote is priced (v2)
-
-1. Vision draft inventory, then the client answers per item: **powers on?**, **model** (typed or from a label photo via `/api/ocr`), **age**.
-2. For each model, `lookup.py` asks Claude (web search tool) for specs and refurbished-market prices. Output is range-checked and cached in SQLite (30 days). `REWAY_LOOKUP=claude_web|stub`.
-3. `engine.py` (plain code, no LLM): working + refurb price -> resale path; otherwise material path from the Pink Sheet metal prices. Offer = net x (1 - 30% margin), where net is after refurb/processing/wipe/hazard costs. Negative net is shown as a handling fee.
-4. `python -I tools/update_prices.py datasets/raw/pink_sheet/CMO-Historical-Data-Monthly.xlsx` refreshes metal prices. Values marked PLACEHOLDER in `prices.json` (refurb cost %, refiner payable share, Pd/Co/Fe prices, seed composition) need Reway's real numbers.
-
-## Rate card (Reway's price sheet)
-
-`reway_agent/data/rate_card.json` holds flat per-piece / per-kg prices from Reway's sheet (`tools/import_rate_card.py <csv|sheet link> --currency INR --apply`). `ratecard.py` maps device categories to rows (variants like AC tonnage come from the customer's text; assumed mappings are flagged on the quote). The card is a payout: no margin is applied. The price book below only overrides it for working devices with a matched model. Display currency is `display_currency` in `prices.json`, converted at the live Frankfurter rate (`fx.py`, fallback constants if offline).
-
-## Price book (Reway's own resale prices)
-
-Working devices are priced from `price_book`, built from Reway's real sales. Open/scraped data was tried and rejected (search snippets rarely hold prices; the Kaggle eBay phone set is too noisy and lumps models).
-
-```bash
-# CSV columns: category,model,price[,date][,condition]   (template: tools/sales_template.csv)
-.venv/bin/python tools/build_price_book.py sales.csv                       # dry run: shows entries, skipped models, bad rows
-.venv/bin/python tools/build_price_book.py sales.csv --apply --source "Reway sales 2026"
-```
-
-Aggregation: working units sold in the last 365 days, outliers trimmed (1.5xIQR, when n>=5), models with fewer than 3 sales skipped, P20/median/P80 stored.
-The same flow is available over the API behind `X-Admin-Token` (`ADMIN_TOKEN`, set a real one): `GET/PUT/DELETE /api/admin/price-book`, `POST /api/admin/price-book/import` (`apply=false` previews).
-Safeguards in `engine.py`: fewer than 5 sales widens the range by 15%; prices older than 180 days add a quote warning. No match means generic seed estimates.
-
-## Detector backends (`REWAY_DETECTOR`)
-
-| Name | Needs | Notes |
-|---|---|---|
-| `mock` | nothing | Deterministic fake output for demos and tests |
-| `claude` | `ANTHROPIC_API_KEY` | Vision with structured output |
-| `owlv2` | `torch`, `transformers` | Open-source zero-shot detector; counts boxes; condition always `unknown`. **Not yet tested here** |
-
-Default: `claude` if an API key is set, else `owlv2` if torch+transformers are installed, else **no detector** (the API returns 503 and the user adds items manually). `mock` only runs when `REWAY_DETECTOR=mock` is set explicitly, so fake inventories can never reach a client.
-
-## Calibrating the numbers
-
-All values are **seed estimates** in `reway_agent/data/devices.json` (mass, metal content, resale ranges, embodied CO2) and `prices.json` (metal prices, recovery rates, margins). Replace them with World Bank Pink Sheet prices and Reway's own intake and sales history before quoting customers.
-
-## Layout
-
-- `detectors/`: pluggable photo to inventory backends
-- `engine.py`: per-item routing (resell / recycle / hazard), value range, CO2 and metals
-- `compliance.py`, `report.py`: certificate preview and PDF
-- `app.py`, `store.py`, `static/index.html`: API, SQLite (quotes and leads; photos are never stored) and UI
-
-## Next steps
-
-1. Run the `claude` backend on real Reway dock photos and measure count and condition accuracy.
-2. Log every user correction (`PUT /inventory`) as labeled data. Auto-label with Grounding DINO and SAM, then fine-tune RT-DETR.
-3. Replace the resale placeholders with Reway's sales history.
-4. Add pallet and bulk handling, then a client dashboard.
+- Default EPR rates in `epr_rates` reflect Rule 15(9) / G.S.R. 164(E) (30%–100% EC band) as **editable benchmarks** — verify current CPCB portal prices and litigation status before binding bids.
+- Metal prices in `reway_agent/data/prices.json` use World Bank Pink Sheet `2026M11` for `Au`, `Ag`, `Cu`, `Al`; `Pd`, `Fe`, `Co`, margins, and refurb/wipe/processing costs are uncalibrated defaults.
+- Certificates emitted by this prototype carry a non-binding disclaimer; bind authorized signatories and CPCB registration IDs before statutory issuance.
