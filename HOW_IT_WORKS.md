@@ -1,6 +1,8 @@
 # How Reway Bid-to-Cert Works — Complete Architecture & Technical Guide
 
-> **Watch the full walkthrough video:** [`reway_upwork_demo.mp4`](./reway_upwork_demo.mp4) (`1920×1080`, 5:23, H.264/AAC, 50.5 MB)
+> **Watch the videos:**
+> - **Silent full live screen recording (3:03, Excel preview + upload + photo preview + upload):** [`reway_full_demo_silent.mp4`](./reway_full_demo_silent.mp4) (`1440×810`, H.264, 19.2 MB)
+> - **Narrated walkthrough (5:23):** [`reway_upwork_demo.mp4`](./reway_upwork_demo.mp4) (`1920×1080`, H.264/AAC, 50.5 MB)
 
 Reway **Bid-to-Cert** is a full-stack B2B **ITAD (IT Asset Disposition) & E-Waste Operations Platform** built for the Indian market (`INR`). It takes messy multi-site corporate Excel/CSV asset registers from initial RFQ intake all the way through **margin-safe pricing, India GST & EPR compliance, serialized data-wipe reconciliation, smelter assay true-ups, and QR-verifiable DPDP/BRSR certificates** — plus a walk-in **Quick Lot Estimate** tool with photo detection, OCR, live resale lookup, CO2e impact estimation, and pickup logistics calculation.
 

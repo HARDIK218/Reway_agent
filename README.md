@@ -2,7 +2,8 @@
 
 Reway turns messy multi-site corporate Excel/CSV IT asset tenders into **margin-safe bids** (live India second-hand resale + metal recovery + editable CPCB EPR credits − refurb − wipe − multi-site logistics) and closes won deals with **DPDP Rules 2025 & SEBI BRSR Core QR-verifiable certificates**.
 
-- **Demo Video (5:23, 1080p):** [`reway_upwork_demo.mp4`](./reway_upwork_demo.mp4)
+- **Silent Full Live Screen Recording (3:03, Excel + Photo Upload):** [`reway_full_demo_silent.mp4`](./reway_full_demo_silent.mp4)
+- **Narrated Portfolio Video (5:23, 1080p):** [`reway_upwork_demo.mp4`](./reway_upwork_demo.mp4)
 - **Full Technical & Architecture Guide:** [`HOW_IT_WORKS.md`](./HOW_IT_WORKS.md)
 
 The original photo/chat **Quick Lot Estimate** workflow is preserved as a secondary tab.
