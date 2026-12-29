@@ -52,8 +52,9 @@ def render_buyer_xlsx(deal: dict) -> bytes:
     ws0.append(["Offer Subtotal (INR)", sub_total])
     ws0.append([f"GST @ {deal.get('gst_pct', 18):.0f}% (INR)", gst_total])
     ws0.append(["Total Offer incl. GST (INR)", grand_total])
-    ws0.append(["Data Sanitization SLA", "NIST SP 800-88 Rev.1 / DPDP Act 2023 s.8(7) serialized CoD"])
-    ws0.append(["Compliance SLA", "CPCB E-Waste Rules 2022 handover + Form-6 + BRSR Core primary weights"])
+    ws0.append(["Data Sanitization SLA", "NIST SP 800-88 Rev.2 (IEEE 2883) / DPDP Rules 2025 serialized CoD"])
+    ws0.append(["Tax / HSN Note", "HSN 8549 (e-waste) / Ch. 72-81 (scrap) — confirm registered 2% TDS (>Rs.2.5L) vs unregistered 18% cash RCM"])
+    ws0.append(["Compliance SLA", "CPCB E-Waste Rules 2022 handover + Form-6 + BRSR Core P2/P6 isolated weights"])
     ws0.append(["Validity", "15 calendar days from quote date (subject to physical intake inspection)"])
     for row_idx in range(2, 14):
         ws0.cell(row_idx, 1).font = bold
@@ -115,8 +116,8 @@ def render_proposal_pdf(deal: dict) -> bytes:
         [f"GST @ {deal.get('gst_pct', 18):.0f}%", _inr(gst_total)],
         ["Total Payable incl. GST", _inr(grand_total)],
         ["Scope", f"{deal['total_units']} units | {deal['total_mass_kg']:,.1f} kg est."],
-        ["Data Destruction Assurance", "DPDP Act 2023 s.8(7) / NIST SP 800-88 Rev.1 serialized CoD (QR-verified)"],
-        ["Environmental Assurance", "CPCB E-Waste Rules 2022 handover + BRSR Core Scope 3 primary weights"],
+        ["Data Destruction Assurance", "DPDP Rules 2025 (G.S.R. 846(E)) / NIST SP 800-88 Rev.2 (IEEE 2883) QR-verified CoD"],
+        ["Environmental Assurance", "CPCB E-Waste Rules 2022 + BRSR Core P2/P6 isolated primary weights"],
     ]
     t = Table(summary, colWidths=[65*mm, 115*mm])
     t.setStyle(TableStyle([
@@ -171,6 +172,7 @@ def render_internal_memo_pdf(deal: dict) -> bytes:
         Paragraph(f"<b>{escape(deal['title'])}</b> &nbsp;|&nbsp; Status: {escape(deal['status'].upper())} &nbsp;|&nbsp; Tier: {escape(deal['bid_mode'].upper())} &nbsp;|&nbsp; Wipe: {escape(deal['wipe_mode'])} &nbsp;|&nbsp; EPR: {'ON' if deal['include_epr'] else 'OFF'}", body),
         Spacer(1, 5),
     ]
+    tax = deal.get("tax_summary") or {}
     wf = [
         ["Gross Recovery (Resale / Floor)", _inr(deal["total_gross_inr"])],
         ["+ CPCB EPR Credits", _inr(deal["total_epr_inr"])],
@@ -181,6 +183,7 @@ def render_internal_memo_pdf(deal: dict) -> bytes:
         ["= Break-Even Max Bid", _inr(deal["max_break_even_inr"])],
         ["Bid Tiers (Agg / Target / Safe)", f"{_inr(deal['bid_aggressive_inr'])} / {_inr(deal['bid_target_inr'])} / {_inr(deal['bid_safe_inr'])}"],
         ["Selected Bid & Projected Profit", f"{_inr(active)}  ->  Profit {_inr(proj_profit)} ({proj_margin}% of gross)"],
+        ["GST Working Capital (1 Nov 2026)", f"{tax.get('seller_type','registered').upper()} | {tax.get('hsn_label','HSN 8549')} | Cash RCM: {_inr(tax.get('rcm_cash_inr',0))} | 2% TDS: {_inr(tax.get('gst_tds_inr',0))}"],
     ]
     t = Table(wf, colWidths=[72*mm, 110*mm])
     t.setStyle(TableStyle([

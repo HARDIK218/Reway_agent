@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reway — ITAD &amp; E-Waste Valuation</title>
-<link rel="stylesheet" href="/static/styles.css?v=20261227g">
+<link rel="stylesheet" href="/static/styles.css?v=20261229d">
 </head>
 <body>
 <div class="app-shell">
@@ -37,6 +37,7 @@
       <button type="button" class="side-btn mode-tab" data-mode="audit">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
         Compliance
+        <span id="nav-audit-badge" class="side-count hidden">0</span>
       </button>
       <button type="button" class="side-btn mode-tab" data-mode="actuals">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
@@ -47,6 +48,15 @@
       <button type="button" class="side-btn mode-tab" data-mode="quick">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3-3L6 21"/></svg>
         Quick Quote
+      </button>
+
+      <div class="nav-section-label">Active Deal</div>
+      <button type="button" id="side-bookmark" class="side-bookmark hidden">
+        <div class="side-bookmark-top">
+          <span id="bm-ref" class="mono">--</span>
+          <span id="bm-tier" style="text-transform:capitalize;">--</span>
+        </div>
+        <b id="bm-bid" class="num">--</b>
       </button>
     </nav>
 
@@ -197,8 +207,9 @@
           <div class="card-head">
             <div>
               <h2>CPCB EPR schedules (₹/kg)</h2>
-              <span class="mut">Rule 15(9) / G.S.R. 164(E) 30%–100% environmental compensation band · Editable in Settings</span>
+              <span class="mut">Rule 15(9) / G.S.R. 164(E) Table 3 band · Target FY26–27: 70% → FY27–28: 80% · Editable in Settings</span>
             </div>
+            <span class="tag amb">Delhi HC challenge pending</span>
           </div>
           <div class="table-wrap">
             <table>
@@ -206,6 +217,7 @@
               <tbody id="ov-epr-body"></tbody>
             </table>
           </div>
+          <div id="ov-epr-note" class="mut" style="margin-top:8px;font-size:11.5px;"></div>
         </section>
       </div>
 
@@ -247,16 +259,19 @@
               <button type="button" id="tier-agg" class="tier-card" data-tier="aggressive">
                 <div class="tier-card-top"><span>Aggressive</span><span>10% margin</span></div>
                 <div class="tier-card-val num" data-val>--</div>
+                <div class="seg-bar" data-seg></div>
                 <div class="tier-card-sub" data-sub>Higher win chance</div>
               </button>
               <button type="button" id="tier-tgt" class="tier-card on" data-tier="target">
                 <div class="tier-card-top"><span>Target</span><span>22% margin</span></div>
                 <div class="tier-card-val num" data-val>--</div>
+                <div class="seg-bar" data-seg></div>
                 <div class="tier-card-sub" data-sub>Balanced risk &amp; win rate</div>
               </button>
               <button type="button" id="tier-safe" class="tier-card" data-tier="safe">
                 <div class="tier-card-top"><span>Safe</span><span>32% margin</span></div>
                 <div class="tier-card-val num" data-val>--</div>
+                <div class="seg-bar" data-seg></div>
                 <div class="tier-card-sub" data-sub>Protected downside</div>
               </button>
             </div>
@@ -284,6 +299,27 @@
                   <option value="none">No wipe</option>
                 </select>
               </label>
+              <label class="ctrl-group">
+                <span>Seller GST</span>
+                <select id="d-seller-type" style="width:auto;padding:5px 8px;font-size:12px;">
+                  <option value="registered">Registered</option>
+                  <option value="unregistered">Unregistered (RCM 18%)</option>
+                </select>
+              </label>
+              <label class="ctrl-group">
+                <span>HSN</span>
+                <select id="d-hsn-scope" style="width:auto;padding:5px 8px;font-size:12px;">
+                  <option value="8549">8549 E-Waste</option>
+                  <option value="72_81">Ch. 72–81 Scrap</option>
+                </select>
+              </label>
+              <label class="ctrl-group">
+                <span>Servers</span>
+                <select id="d-server-mode" style="width:auto;padding:5px 8px;font-size:12px;">
+                  <option value="whole">Whole unit</option>
+                  <option value="partout">Part-out (+28%)</option>
+                </select>
+              </label>
               <label class="ctrl-group" style="margin-left:auto;">
                 <span>Deal status</span>
                 <select id="d-status-sel" style="width:auto;padding:5px 8px;font-size:12px;">
@@ -298,6 +334,7 @@
             </div>
 
             <div id="d-kpis" class="kpis"></div>
+            <div id="d-tax-strip" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;"></div>
             <div id="d-warnings"></div>
           </section>
 
@@ -306,9 +343,10 @@
               <div class="card-head">
                 <div>
                   <h2>Downside sensitivity</h2>
-                  <span class="mut">Projected net profit if you win at the selected bid</span>
+                  <span class="mut">Adjust live arrival damage &amp; resale drop assumptions</span>
                 </div>
               </div>
+              <div id="d-stress-sim" class="stress-sim"></div>
               <div id="d-stress"></div>
             </section>
             <section class="card">
@@ -329,8 +367,9 @@
                 <h2>Tender line items</h2>
                 <span id="d-lines-dirty" class="tag amb hidden">Unsaved edits</span>
               </div>
-              <div style="display:flex;gap:8px;align-items:center;">
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                 <span id="d-lines-msg" class="mut"></span>
+                <button type="button" id="btn-refresh-prices" class="ghost sm">Refresh live prices</button>
                 <button type="button" id="btn-save-lines" class="sec sm">Save &amp; reprice</button>
               </div>
             </div>
@@ -347,6 +386,11 @@
             <div class="table-wrap">
               <table class="table-clean">
                 <thead>
+                  <tr class="group-row">
+                    <th colspan="4">Asset lot</th>
+                    <th colspan="2" class="tr">Valuation (INR)</th>
+                    <th class="tr">Offer &amp; risk</th>
+                  </tr>
                   <tr>
                     <th style="min-width:230px;">Asset &amp; model</th>
                     <th style="min-width:132px;">Site</th>
@@ -362,6 +406,33 @@
               </table>
             </div>
           </section>
+
+          <details class="audit-acc" id="sec-tax-ops">
+            <summary>
+              <div class="audit-acc-left">
+                <b>GST RCM, inward e-Invoice, GSTR-7 &amp; Sec. 15(3)(b) notes</b>
+                <span class="tag slate" style="font-size:10px;padding:1px 6px;">1 Nov 2026 / 1 Jan 2027</span>
+              </div>
+              <span class="mut">▾</span>
+            </summary>
+            <div class="audit-acc-body">
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <button type="button" id="btn-rcm-bundle" class="sec sm">Generate RCM e-Invoice JSON</button>
+                <a id="exp-gstr7" class="btn ghost sm" href="#">Export GSTR-7 CSV</a>
+                <span id="tax-msg" class="mut"></span>
+              </div>
+              <div class="form-grid-3" style="margin-top:6px;">
+                <div class="field"><label for="cn-type">Adjustment type</label><select id="cn-type"><option value="credit_note">Credit note (Sec. 15(3)(b))</option><option value="debit_note">Debit note</option></select></div>
+                <div class="field"><label for="cn-amt">Taxable amount (₹)</label><input id="cn-amt" type="number" min="1" placeholder="e.g. 12500"></div>
+                <div class="field"><label for="cn-ref">Invoice / Form-6 ref</label><input id="cn-ref" placeholder="Optional ref"></div>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <input id="cn-reason" placeholder="Reason (e.g. assay short-weight adjustment)" style="max-width:340px;">
+                <button type="button" id="btn-cn-add" class="sm">Issue note</button>
+              </div>
+              <div id="tax-docs-list"></div>
+            </div>
+          </details>
         </div>
       </div>
 
@@ -432,6 +503,17 @@
                   <input id="wb-net" type="number" step="0.1" min="0" placeholder="Auto = 530">
                 </div>
               </div>
+              <div class="form-grid-2">
+                <div class="field">
+                  <label for="wb-irn">GST e-Invoice IRN (Jul 2026 EPR gate)</label>
+                  <input id="wb-irn" placeholder="64-char IRN hash">
+                </div>
+                <div class="field">
+                  <label for="wb-kwh">Plant electricity (kWh)</label>
+                  <input id="wb-kwh" type="number" step="0.1" min="0" placeholder="Optional kWh/MT check">
+                </div>
+              </div>
+              <div id="wb-exif-msg" class="mut" style="font-size:11.5px;margin-bottom:8px;"></div>
               <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
                 <button type="button" id="btn-wb-add" class="sm">Save slip</button>
                 <span id="wb-net-hint" class="mut" style="font-size:12px;"></span>
@@ -443,24 +525,10 @@
               <div class="card-head">
                 <div>
                   <h2>Issue certificates</h2>
-                  <span class="mut">SHA-256 hashed PDFs with redacted public QR verification</span>
+                  <span class="mut">Expand any standard to issue PDFs or open redacted QR verification</span>
                 </div>
               </div>
-              <div class="cert-cards">
-                <button type="button" class="cert-btn" data-issue-cert="dpdp_cod">
-                  <b>DPDP CoD</b>
-                  <span>Data destruction certificate tied to serial wipe count</span>
-                </button>
-                <button type="button" class="cert-btn" data-issue-cert="recycling_cert">
-                  <b>Form-6</b>
-                  <span>Authorized recycling manifest with net weight</span>
-                </button>
-                <button type="button" class="cert-btn" data-issue-cert="brsr_pack">
-                  <b>BRSR Pack</b>
-                  <span>ESG landfill &amp; CO2e disclosure scaled to slip weight</span>
-                </button>
-              </div>
-              <div id="aud-certs"></div>
+              <div id="aud-cert-accordions"></div>
             </section>
           </div>
 
@@ -518,6 +586,102 @@
             </div>
             <div id="aud-pager" class="pager"></div>
           </section>
+
+          <details class="audit-acc" id="sec-epr-transfers">
+            <summary>
+              <div class="audit-acc-left">
+                <b>Two-sided EPR portal transfers &amp; 20% CPCB audit pack</b>
+                <span class="tag blue" style="font-size:10px;padding:1px 6px;">Jul 2026 IRN Gate</span>
+              </div>
+              <span class="mut">▾</span>
+            </summary>
+            <div class="audit-acc-body">
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <a id="exp-audit-20" class="btn sec sm" href="#">Export 20% audit sample CSV</a>
+                <a id="exp-brsr-json" class="btn ghost sm" href="#">BRSR 9-attribute JSON</a>
+                <span id="epr-tr-msg" class="mut"></span>
+              </div>
+              <div class="form-grid-3" style="margin-top:6px;">
+                <div class="field"><label for="tr-ref">Transfer ref</label><input id="tr-ref" placeholder="EPR-TR-01"></div>
+                <div class="field"><label for="tr-sched">Schedule</label><select id="tr-sched"><option value="ITEW_CORE">ITEW_CORE</option><option value="ITEW_PERIPH">ITEW_PERIPH</option><option value="CEEW_LARGE">CEEW_LARGE</option><option value="CEEW_SMALL">CEEW_SMALL (LSEEW)</option><option value="BATT_LEAD">BATT_LEAD</option><option value="BATT_LI">BATT_LI</option></select></div>
+                <div class="field"><label for="tr-kg">Weight (kg)</label><input id="tr-kg" type="number" step="0.1" min="0.1" placeholder="100"></div>
+              </div>
+              <div class="form-grid-2">
+                <div class="field"><label for="tr-irn">GST e-Invoice IRN</label><input id="tr-irn" placeholder="Required before lock/transfer"></div>
+                <div class="field"><label for="tr-status">Status</label><select id="tr-status"><option value="draft">Draft</option><option value="locked_ready">Locked ready</option><option value="transferred">Transferred</option></select></div>
+              </div>
+              <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:12px;">
+                <label class="ctrl-group"><input id="tr-otp" type="checkbox" style="width:auto;"><span>Seller OTP ok</span></label>
+                <label class="ctrl-group"><input id="tr-pk" type="checkbox" style="width:auto;"><span>Buyer pubkey ok</span></label>
+                <label class="ctrl-group"><input id="tr-cto" type="checkbox" style="width:auto;"><span>CTO valid on date</span></label>
+                <button type="button" id="btn-tr-add" class="sm">Save transfer</button>
+              </div>
+              <div id="epr-tr-list"></div>
+            </div>
+          </details>
+
+          <details class="audit-acc" id="sec-batteries">
+            <summary>
+              <div class="audit-acc-left">
+                <b>Battery / black mass &amp; dangerous goods (BWMR / IATA 67th Ed.)</b>
+                <span class="tag amb" style="font-size:10px;padding:1px 6px;">Export ban 10 Nov 2026</span>
+              </div>
+              <span class="mut">▾</span>
+            </summary>
+            <div class="audit-acc-body">
+              <div id="batt-benchmarks" class="mut" style="font-size:11.5px;"></div>
+              <div class="form-grid-3">
+                <div class="field"><label for="bt-ref">Lot ref</label><input id="bt-ref" placeholder="BATT-01"></div>
+                <div class="field"><label for="bt-chem">Chemistry</label><select id="bt-chem"><option value="LCO">LCO (laptops/phones)</option><option value="NMC">NMC (EV/tools)</option><option value="LFP">LFP (UPS/solar)</option><option value="PbA">PbA (lead-acid)</option></select></div>
+                <div class="field"><label for="bt-tier">Facility tier</label><select id="bt-tier"><option value="R2">R2 (dismantle/black mass)</option><option value="R3">R3 (metal salts)</option><option value="R4">R4 (integrated)</option></select></div>
+              </div>
+              <div class="form-grid-3">
+                <div class="field"><label for="bt-kg">Net kg</label><input id="bt-kg" type="number" step="0.1" min="0.1" placeholder="50"></div>
+                <div class="field"><label for="bt-bm">Black mass kg</label><input id="bt-bm" type="number" step="0.1" min="0" placeholder="0"></div>
+                <div class="field"><label for="bt-soc">SoC (%) · max 30%</label><input id="bt-soc" type="number" step="1" min="0" max="100" value="25"></div>
+              </div>
+              <div class="form-grid-3">
+                <div class="field"><label for="bt-dest">Destination</label><select id="bt-dest"><option value="domestic">Domestic (R3/R4)</option><option value="export">Export (banned for Li bm)</option></select></div>
+                <div class="field"><label for="bt-un">UN code</label><select id="bt-un"><option value="UN 3480">UN 3480</option><option value="UN 3481">UN 3481</option><option value="UN 3551">UN 3551 (Na-ion)</option><option value="UN 3552">UN 3552 (Na-ion)</option><option value="UN 3556">UN 3556 (Li vehicle)</option><option value="UN 3558">UN 3558 (Na vehicle)</option></select></div>
+                <div class="field"><label for="bt-f10">Form-10 manifest #</label><input id="bt-f10" placeholder="Optional"></div>
+              </div>
+              <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;font-size:12px;">
+                <label class="ctrl-group"><input id="bt-dis" type="checkbox" style="width:auto;"><span>Discharge V/°C ok</span></label>
+                <label class="ctrl-group"><input id="bt-fire" type="checkbox" style="width:auto;"><span>3m fire sep ok</span></label>
+                <label class="ctrl-group"><input id="bt-qr" type="checkbox" style="width:auto;"><span>UN 38.3 QR ready</span></label>
+                <button type="button" id="btn-bt-add" class="sm">Save battery lot</button>
+                <span id="bt-msg" class="mut"></span>
+              </div>
+              <div id="bt-list"></div>
+            </div>
+          </details>
+
+          <details class="audit-acc" id="sec-dual-wb">
+            <summary>
+              <div class="audit-acc-left">
+                <b>Dual-weighment &amp; e-Way Bill dispute check</b>
+                <span class="tag slate" style="font-size:10px;padding:1px 6px;">&gt;5% short-weight alert</span>
+              </div>
+              <span class="mut">▾</span>
+            </summary>
+            <div class="audit-acc-body">
+              <div class="form-grid-3">
+                <div class="field"><label for="dw-site">Pickup site</label><input id="dw-site" placeholder="Gurugram"></div>
+                <div class="field"><label for="dw-disp">Site dispatch (kg)</label><input id="dw-disp" type="number" step="0.1" min="0.1" placeholder="500"></div>
+                <div class="field"><label for="dw-recv">Plant receipt (kg)</label><input id="dw-recv" type="number" step="0.1" min="0" placeholder="480"></div>
+              </div>
+              <div class="form-grid-3">
+                <div class="field"><label for="dw-seal">Seal #</label><input id="dw-seal" placeholder="Optional"></div>
+                <div class="field"><label for="dw-ewb">e-Way Bill #</label><input id="dw-ewb" placeholder="Optional"></div>
+                <div class="field"><label for="dw-exp">Valid until</label><input id="dw-exp" type="date"></div>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <button type="button" id="btn-dw-add" class="sm">Log weighment</button>
+                <span id="dw-msg" class="mut"></span>
+              </div>
+              <div id="dw-list"></div>
+            </div>
+          </details>
         </div>
       </div>
 
@@ -535,6 +699,7 @@
                 <button type="button" class="filter-tab" data-scope="all">All deals</button>
               </div>
             </div>
+            <div id="act-summary-strip" class="summary-strip"></div>
             <div id="act-kpis" class="kpis"></div>
             <div id="act-sugg"></div>
           </section>
@@ -595,10 +760,46 @@
             </table>
           </div>
         </section>
+
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <h2>Smelter assay settlement &amp; cash-conversion cycle</h2>
+              <span class="mut">Tracks provisional vs final split assay, TC/RC deductions &amp; cash tied up before settlement</span>
+            </div>
+            <span id="assay-ccc-pill" class="tag slate num">Avg CCC: —</span>
+          </div>
+          <div id="assay-kpis" class="kpis" style="margin-bottom:12px;"></div>
+          <div class="form-grid-3">
+            <div class="field"><label for="ay-f6">Form-6 lot ref</label><input id="ay-f6" placeholder="F6-01"></div>
+            <div class="field"><label for="ay-metal">Metal / element</label><select id="ay-metal"><option value="Cu">Copper (Cu)</option><option value="Au">Gold (Au)</option><option value="Al">Aluminium (Al)</option><option value="Fe">Iron (Fe)</option><option value="Li">Lithium (Li)</option><option value="Co">Cobalt (Co)</option><option value="Ni">Nickel (Ni)</option><option value="Mn">Manganese (Mn)</option></select></div>
+            <div class="field"><label for="ay-kg">Gross lot (kg)</label><input id="ay-kg" type="number" step="0.1" min="0.1" placeholder="120"></div>
+          </div>
+          <div class="form-grid-3">
+            <div class="field"><label for="ay-prov">Provisional value (₹)</label><input id="ay-prov" type="number" step="1" placeholder="100000"></div>
+            <div class="field"><label for="ay-final">Final assay value (₹)</label><input id="ay-final" type="number" step="1" placeholder="94000"></div>
+            <div class="field"><label for="ay-tcrc">TC/RC fee (₹)</label><input id="ay-tcrc" type="number" step="1" placeholder="3500"></div>
+          </div>
+          <div class="form-grid-3">
+            <div class="field"><label for="ay-pay">Payout date</label><input id="ay-pay" type="date"></div>
+            <div class="field"><label for="ay-set">Assay settled date</label><input id="ay-set" type="date"></div>
+            <div class="field"><label for="ay-epr">EPR sold date</label><input id="ay-epr" type="date"></div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;">
+            <button type="button" id="btn-ay-add" class="sm">Save assay</button>
+            <span id="ay-msg" class="mut"></span>
+          </div>
+          <div id="ay-list"></div>
+        </section>
       </div>
 
       <!-- VIEW: QUICK QUOTE -->
       <div id="view-quick" class="view-pane hidden">
+        <div id="qq-steps" class="step-bar">
+          <div class="step-pill on" data-step="1"><i>1</i><span>Intake (photos or list)</span></div>
+          <div class="step-pill" data-step="2"><i>2</i><span>Review &amp; unit pricing</span></div>
+          <div class="step-pill" data-step="3"><i>3</i><span>Pickup &amp; freight</span></div>
+        </div>
         <section class="card">
           <input id="region" type="hidden" value="IN">
           <div class="grid2" style="align-items:start;">
@@ -892,7 +1093,7 @@
   </div>
 </div>
 
-<script src="/static/app.js?v=20261227g"></script>
-<script src="/static/b2b.js?v=20261227g"></script>
+<script src="/static/app.js?v=20261229d"></script>
+<script src="/static/b2b.js?v=20261229d"></script>
 </body>
 </html>

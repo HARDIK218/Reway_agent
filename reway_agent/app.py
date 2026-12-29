@@ -24,7 +24,7 @@ from .catalog import devices
 from .compliance import REGIONS
 from .detectors import get_detector
 from .agent import missing_info
-from . import audit, calibration, certificates, deal_engine, epr, exports, logistics, pricebook, ratecard, rfq
+from . import assay_ops, audit, battery_ops, calibration, certificates, deal_engine, epr, exports, gst_ops, logistics, pricebook, ratecard, rfq
 from . import intake_graph as G
 from .engine import build_quote
 from .llm import get_llm
@@ -656,7 +656,10 @@ def overview_get(x_admin_token: str = Header(default="")):
         "rate_card_updated": rc.get("updated", ""),
         "rate_card_sample": sample_items,
         "cached_markets": cached_cats,
-        "epr_itew_floor": itew["rate_floor_inr_kg"] if itew else 22.0,
+        "epr_itew_floor": itew["rate_floor_inr_kg"] if itew else 34.0,
+        "epr_targets": epr.EPR_TARGETS_BY_FY,
+        "metal_ec_benchmarks": epr.METAL_EC_BENCHMARKS,
+        "epr_litigation_note": epr.LITIGATION_NOTE,
         "epr_schedules": [
             {"code": r["schedule_code"], "group": r["category_group"], "label": r["label"],
              "floor": r["rate_floor_inr_kg"], "active": r["active_rate_inr_kg"], "ceiling": r["rate_ceiling_inr_kg"]}
@@ -758,6 +761,7 @@ async def deals_upload(
     include_epr: bool = Form(True),
     wipe_mode: str = Form("offsite"),
     target_margin_pct: float = Form(0.22),
+    live_lookup: bool = Form(True),
     x_admin_token: str = Header(default=""),
 ):
     _admin(x_admin_token)
@@ -770,22 +774,32 @@ async def deals_upload(
         raise HTTPException(400, str(e))
     except Exception as e:
         raise HTTPException(400, f"Could not parse RFQ file: {str(e)[:120]}")
-    deal = await run_in_threadpool(
-        deal_engine.create_deal,
-        title or (file.filename or "Corporate ITAD Tender"),
-        parsed["lines"],
-        parsed["assets"],
-        client_name,
-        client_gstin,
-        False,
-        target_margin_pct,
-        include_epr,
-        "active",
-        wipe_mode,
-        "target",
-        parsed["warnings"],
-        f"Imported from {file.filename} ({parsed['sheet']}, {parsed['row_count']} rows)",
-    )
+    lookup_summary = None
+    if live_lookup:
+        lookup_summary = await run_in_threadpool(
+            deal_engine.warm_market_cache, parsed["lines"], lookup_provider(), False
+        )
+    try:
+        deal = await run_in_threadpool(
+            deal_engine.create_deal,
+            title or (file.filename or "Corporate ITAD Tender"),
+            parsed["lines"],
+            parsed["assets"],
+            client_name,
+            client_gstin,
+            False,
+            target_margin_pct,
+            include_epr,
+            "active",
+            wipe_mode,
+            "target",
+            parsed["warnings"],
+            f"Imported from {file.filename} ({parsed['sheet']}, {parsed['row_count']} rows)",
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if lookup_summary is not None:
+        deal["lookup_summary"] = lookup_summary
     return deal
 
 
@@ -800,23 +814,87 @@ class DealConfigIn(BaseModel):
     include_epr: bool | None = None
     epr_mode: str | None = None
     wipe_mode: str | None = None
+    seller_type: str | None = None
+    hsn_scope: str | None = None
+    server_mode: str | None = None
     line_updates: list[dict] | None = None
+    live_lookup: bool | None = None
+
+
+def _line_edits_need_lookup(existing: dict, prepared_lines: list[dict]) -> bool:
+    old_by_id = {ln["id"]: ln for ln in existing["lines"]}
+    for pl in prepared_lines:
+        old = old_by_id.get(pl["id"])
+        if not old:
+            continue
+        if (pl["category"] != old["category"] or pl["model"].strip() != old["model"].strip() or pl["condition"] != old["condition"]) and pl["condition"] == "working":
+            return True
+    return False
 
 
 @app.put("/api/deals/{deal_id}/config")
-def deal_config_put(deal_id: str, body: DealConfigIn, x_admin_token: str = Header(default="")):
-    _require_deal(deal_id, x_admin_token)
-    updated = deal_engine.reprice_deal(
-        deal_id,
-        bid_mode=body.bid_mode,
-        target_margin_pct=body.target_margin_pct,
-        include_epr=body.include_epr,
-        epr_mode=body.epr_mode,
-        wipe_mode=body.wipe_mode,
-        line_updates=body.line_updates,
-    )
+async def deal_config_put(deal_id: str, body: DealConfigIn, x_admin_token: str = Header(default="")):
+    existing = _require_deal(deal_id, x_admin_token)
+    try:
+        bm, tm, ie, em, wm, st, hs, sm, raw_lines = deal_engine.prepare_reprice(
+            existing,
+            bid_mode=body.bid_mode,
+            target_margin_pct=body.target_margin_pct,
+            include_epr=body.include_epr,
+            epr_mode=body.epr_mode,
+            wipe_mode=body.wipe_mode,
+            line_updates=body.line_updates,
+            seller_type=body.seller_type,
+            hsn_scope=body.hsn_scope,
+            server_mode=body.server_mode,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+    lookup_summary = None
+    should_lookup = (body.live_lookup is True) or (body.live_lookup is None and bool(body.line_updates) and _line_edits_need_lookup(existing, raw_lines))
+    if should_lookup:
+        old_by_id = {ln["id"]: ln for ln in existing["lines"]}
+        if body.live_lookup is True:
+            targets = raw_lines
+        else:
+            targets = [
+                pl for pl in raw_lines
+                if pl["condition"] == "working" and (
+                    pl["category"] != old_by_id[pl["id"]]["category"]
+                    or pl["model"].strip() != old_by_id[pl["id"]]["model"].strip()
+                    or pl["condition"] != old_by_id[pl["id"]]["condition"]
+                )
+            ]
+        lookup_summary = await run_in_threadpool(
+            deal_engine.warm_market_cache, targets, lookup_provider(), False
+        )
+    try:
+        updated = await run_in_threadpool(
+            deal_engine.reprice_deal,
+            deal_id,
+            bm, tm, ie, em, wm, body.line_updates, st, hs, sm,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
     if not updated:
         raise HTTPException(404, "Deal not found.")
+    if lookup_summary is not None:
+        updated["lookup_summary"] = lookup_summary
+    return updated
+
+
+@app.post("/api/deals/{deal_id}/refresh-prices")
+async def deal_refresh_prices(deal_id: str, x_admin_token: str = Header(default="")):
+    """Run live Indian resale lookups for all working lines in a deal and reprice it."""
+    existing = _require_deal(deal_id, x_admin_token)
+    lookup_summary = await run_in_threadpool(
+        deal_engine.warm_market_cache, existing["lines"], lookup_provider(), True
+    )
+    updated = await run_in_threadpool(deal_engine.reprice_deal, deal_id)
+    if not updated:
+        raise HTTPException(404, "Deal not found.")
+    updated["lookup_summary"] = lookup_summary
     return updated
 
 
@@ -900,6 +978,10 @@ class AssetUpsertIn(BaseModel):
     drive_serial: str = ""
     intake_weight_kg: float | None = Field(default=None, ge=0, le=50000)
     notes: str = ""
+    verified_by: str = ""
+    validated_by: str = ""
+    key_escrow_purged: bool = False
+    mdm_status: str = "clear"
 
 
 @app.post("/api/deals/{deal_id}/assets")
@@ -909,6 +991,8 @@ def deal_assets_upsert(deal_id: str, body: AssetUpsertIn, x_admin_token: str = H
         return audit.upsert_asset(
             deal_id, body.serial_no, body.category, body.model, body.site,
             body.status, body.asset_tag, body.drive_serial, body.intake_weight_kg, body.notes,
+            verified_by=body.verified_by, validated_by=body.validated_by,
+            key_escrow_purged=body.key_escrow_purged, mdm_status=body.mdm_status,
         )
     except ValueError as e:
         raise HTTPException(400, str(e))
@@ -958,13 +1042,21 @@ class WeighbridgeIn(BaseModel):
     tare_kg: float = Field(default=0.0, ge=0, le=500000)
     net_kg: float = Field(default=0.0, ge=0, le=500000)
     ocr_raw: str = ""
+    gst_einvoice_irn: str = ""
+    electricity_kwh: float = Field(default=0.0, ge=0, le=1_000_000)
+    photo_exif_status: str = ""
+    photo_sha256: str = ""
 
 
 @app.post("/api/deals/{deal_id}/weighbridge")
 def deal_weighbridge_add(deal_id: str, body: WeighbridgeIn, x_admin_token: str = Header(default="")):
     _require_deal(deal_id, x_admin_token)
     try:
-        return audit.add_weighbridge_slip(deal_id, body.site, body.slip_no, body.gross_kg, body.tare_kg, body.net_kg, body.ocr_raw)
+        return audit.add_weighbridge_slip(
+            deal_id, body.site, body.slip_no, body.gross_kg, body.tare_kg, body.net_kg, body.ocr_raw,
+            gst_einvoice_irn=body.gst_einvoice_irn, electricity_kwh=body.electricity_kwh,
+            photo_exif_status=body.photo_exif_status, photo_sha256=body.photo_sha256,
+        )
     except ValueError as e:
         raise HTTPException(400, str(e))
 
@@ -978,7 +1070,8 @@ async def deal_weighbridge_ocr(deal_id: str, file: UploadFile = File(...), x_adm
     try:
         raw_text = await run_in_threadpool(read_document_text, data)
         parsed = audit.parse_weighbridge_text(raw_text)
-        return {**parsed, "ocr_raw": raw_text[:500]}
+        forensics = await run_in_threadpool(audit.inspect_photo_exif, data)
+        return {**parsed, "ocr_raw": raw_text[:500], "photo_forensics": forensics}
     except Exception as e:
         raise HTTPException(503, f"OCR unavailable: {str(e)[:100]}")
 
@@ -1056,3 +1149,202 @@ def deal_actuals_get(deal_id: str, x_admin_token: str = Header(default="")):
 def calibration_overview(x_admin_token: str = Header(default="")):
     _admin(x_admin_token)
     return calibration.variance_report(None)
+
+
+# ---------------- Phase 2-4: GST RCM/TDS, Battery/Black Mass, Assay, Dual-Weighment & Portal Transfers ----------------
+@app.get("/api/deals/{deal_id}/tax")
+def deal_tax_get(deal_id: str, x_admin_token: str = Header(default="")):
+    deal = _require_deal(deal_id, x_admin_token)
+    return {"tax_summary": deal.get("tax_summary", {}), "documents": gst_ops.list_tax_docs(deal_id)}
+
+
+class RcmBundleIn(BaseModel):
+    buyer_gstin: str = ""
+    supplier_name: str = ""
+    supplier_state: str = "07"
+    buyer_state: str = "07"
+
+
+@app.post("/api/deals/{deal_id}/tax/rcm-bundle")
+def deal_tax_rcm_bundle(deal_id: str, body: RcmBundleIn, x_admin_token: str = Header(default="")):
+    _require_deal(deal_id, x_admin_token)
+    try:
+        return gst_ops.build_rcm_bundle(deal_id, body.buyer_gstin, body.supplier_name, body.supplier_state, body.buyer_state)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+class CreditNoteIn(BaseModel):
+    doc_type: str = "credit_note"
+    amount_inr: float = Field(gt=0, le=100_000_000)
+    reason: str = "Post-supply assay / short-weight adjustment (Sec. 15(3)(b))"
+    ref_invoice_no: str = ""
+
+
+@app.post("/api/deals/{deal_id}/tax/credit-note")
+def deal_tax_credit_note(deal_id: str, body: CreditNoteIn, x_admin_token: str = Header(default="")):
+    _require_deal(deal_id, x_admin_token)
+    try:
+        return gst_ops.create_credit_note(deal_id, body.doc_type, body.amount_inr, body.reason, body.ref_invoice_no)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/deals/{deal_id}/tax/gstr7.csv")
+def deal_tax_gstr7(deal_id: str, x_admin_token: str = Header(default="")):
+    deal = _require_deal(deal_id, x_admin_token)
+    return Response(
+        gst_ops.render_gstr7_csv(deal_id),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="gstr7-{deal["ref_code"]}.csv"'},
+    )
+
+
+@app.get("/api/battery/benchmarks")
+def battery_benchmarks_get():
+    return {"benchmarks": battery_ops.BLACK_MASS_BENCHMARKS, "recycled_content": battery_ops.RECYCLED_CONTENT_SCHEDULE}
+
+
+@app.get("/api/deals/{deal_id}/batteries")
+def deal_batteries_get(deal_id: str, x_admin_token: str = Header(default="")):
+    _require_deal(deal_id, x_admin_token)
+    return {"lots": battery_ops.list_lots(deal_id), "benchmarks": battery_ops.BLACK_MASS_BENCHMARKS, "recycled_content": battery_ops.RECYCLED_CONTENT_SCHEDULE}
+
+
+class BatteryLotIn(BaseModel):
+    lot_ref: str = "BATT-01"
+    chemistry: str = "LCO"
+    net_kg: float = Field(gt=0, le=500000)
+    facility_tier: str = "R2"
+    black_mass_kg: float = Field(default=0.0, ge=0, le=500000)
+    soc_pct: float = Field(default=25.0, ge=0, le=100)
+    voltage_v: float = Field(default=0.0, ge=0, le=2000)
+    temp_c: float = Field(default=25.0, ge=-20, le=200)
+    discharge_verified: bool = False
+    fire_sep_ok: bool = False
+    destination: str = "domestic"
+    form10_no: str = ""
+    un_code: str = "UN 3480"
+    un383_qr_ready: bool = False
+
+
+@app.post("/api/deals/{deal_id}/batteries")
+def deal_batteries_add(deal_id: str, body: BatteryLotIn, x_admin_token: str = Header(default="")):
+    _require_deal(deal_id, x_admin_token)
+    try:
+        return battery_ops.add_lot(
+            deal_id, body.lot_ref, body.chemistry, body.net_kg, body.facility_tier,
+            body.black_mass_kg, body.soc_pct, body.voltage_v, body.temp_c,
+            body.discharge_verified, body.fire_sep_ok, body.destination,
+            body.form10_no, body.un_code, body.un383_qr_ready,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/deals/{deal_id}/assays")
+def deal_assays_get(deal_id: str, x_admin_token: str = Header(default="")):
+    _require_deal(deal_id, x_admin_token)
+    return assay_ops.list_assays(deal_id)
+
+
+class AssayIn(BaseModel):
+    form6_lot_ref: str = "F6-01"
+    metal: str = "Cu"
+    gross_lot_kg: float = Field(gt=0, le=500000)
+    moisture_pct: float = Field(default=0.0, ge=0, le=80)
+    provisional_inr: float = Field(default=0.0, ge=0, le=100_000_000)
+    final_assay_inr: float = Field(default=0.0, ge=0, le=100_000_000)
+    tc_rc_fee_inr: float = Field(default=0.0, ge=0, le=10_000_000)
+    umpire_status: str = "none"
+    payout_date: str = ""
+    rcm_paid_date: str = ""
+    assay_settled_date: str = ""
+    epr_sold_date: str = ""
+
+
+@app.post("/api/deals/{deal_id}/assays")
+def deal_assays_add(deal_id: str, body: AssayIn, x_admin_token: str = Header(default="")):
+    _require_deal(deal_id, x_admin_token)
+    try:
+        return assay_ops.add_assay(
+            deal_id, body.form6_lot_ref, body.metal, body.gross_lot_kg, body.moisture_pct,
+            body.provisional_inr, body.final_assay_inr, body.tc_rc_fee_inr, body.umpire_status,
+            body.payout_date, body.rcm_paid_date, body.assay_settled_date, body.epr_sold_date,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/deals/{deal_id}/weighments")
+def deal_weighments_get(deal_id: str, x_admin_token: str = Header(default="")):
+    _require_deal(deal_id, x_admin_token)
+    return assay_ops.list_weighments(deal_id)
+
+
+class DualWeighmentIn(BaseModel):
+    site: str = "Pickup Site"
+    site_dispatch_kg: float = Field(gt=0, le=500000)
+    plant_receipt_kg: float = Field(ge=0, le=500000)
+    seal_no: str = ""
+    eway_bill_no: str = ""
+    eway_valid_until: str = ""
+    notes: str = ""
+
+
+@app.post("/api/deals/{deal_id}/weighments")
+def deal_weighments_add(deal_id: str, body: DualWeighmentIn, x_admin_token: str = Header(default="")):
+    _require_deal(deal_id, x_admin_token)
+    try:
+        return assay_ops.add_weighment(
+            deal_id, body.site, body.site_dispatch_kg, body.plant_receipt_kg,
+            body.seal_no, body.eway_bill_no, body.eway_valid_until, body.notes,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/deals/{deal_id}/epr-transfers")
+def deal_epr_transfers_get(deal_id: str, x_admin_token: str = Header(default="")):
+    _require_deal(deal_id, x_admin_token)
+    return audit.list_epr_transfers(deal_id)
+
+
+class EprTransferIn(BaseModel):
+    transfer_ref: str = "EPR-TR-01"
+    schedule_code: str = "ITEW_CORE"
+    weight_kg: float = Field(gt=0, le=500000)
+    buyer_gstin: str = ""
+    gst_einvoice_irn: str = ""
+    seller_otp_ok: bool = False
+    buyer_pubkey_ok: bool = False
+    cto_valid_on_date: bool = False
+    status: str = "draft"
+
+
+@app.post("/api/deals/{deal_id}/epr-transfers")
+def deal_epr_transfers_add(deal_id: str, body: EprTransferIn, x_admin_token: str = Header(default="")):
+    _require_deal(deal_id, x_admin_token)
+    try:
+        return audit.add_epr_transfer(
+            deal_id, body.transfer_ref, body.schedule_code, body.weight_kg, body.buyer_gstin,
+            body.gst_einvoice_irn, body.seller_otp_ok, body.buyer_pubkey_ok, body.cto_valid_on_date, body.status,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/deals/{deal_id}/audit/sample-20pct.csv")
+def deal_audit_sample_csv(deal_id: str, x_admin_token: str = Header(default="")):
+    deal = _require_deal(deal_id, x_admin_token)
+    return Response(
+        audit.build_audit_sample_csv(deal_id),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="cpcb-audit-20pct-{deal["ref_code"]}.csv"'},
+    )
+
+
+@app.get("/api/deals/{deal_id}/export/brsr-valuechain.json")
+def deal_brsr_valuechain_json(deal_id: str, x_admin_token: str = Header(default="")):
+    _require_deal(deal_id, x_admin_token)
+    return certificates.render_brsr_46kpi_json(deal_id)

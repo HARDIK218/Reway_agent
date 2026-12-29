@@ -1064,3 +1064,307 @@ def test_overview_endpoint_populated_and_private(card):
     blob = str(d).lower()
     for secret in ("best_from", "scrap uncle", "anubhav", "karo sambhav", "sheet_row"):
         assert secret not in blob
+
+
+def test_excel_upload_all_6_bug_fixes_and_live_resale_lookup(monkeypatch):
+    import openpyxl
+    from reway_agent import rfq
+
+    # Build multi-sheet workbook: longer Instructions tab (20 rows) + Assets tab with 2 banner rows
+    wb = openpyxl.Workbook()
+    ws0 = wb.active
+    ws0.title = "Instructions"
+    ws0.append(["Tender Notes"])
+    for i in range(20):
+        ws0.append([f"Rule {i+1}: Submit bid ex-GST."])
+    ws1 = wb.create_sheet("Assets")
+    ws1.append(["CLIENT CONFIDENTIAL"])
+    ws1.append(["Exported from ServiceNow"])
+    ws1.append(["Item Description", "Qty", "Weight (kg)", "Working Status", "Purchase Year", "Office", "Remarks"])
+    ws1.append(["Lenovo Yoga Slim 9i Ultra", 2, 3, "Working", 2023, "Noida", ""])
+    ws1.append(["Asus ZenBook 14", 1, 1.5, "Working", 2022, "Gurugram", ""])
+    ws1.append(["Apple iMac 24 inch", 1, 5, "Working", 2022, "Gurugram", ""])
+    ws1.append(["Office wooden sofa", 3, 90, "Good", 2019, "Delhi", ""])
+    ws1.append(["Copper scrap", 1, 150, "Scrap", 2018, "Pune", ""])
+    ws1.append(["Dell Latitude 5420", 1, 2.2, "Working", 2022, "Gurugram", "BIOS lock suspected"])
+    buf = io.BytesIO()
+    wb.save(buf)
+
+    # Wire fake OpenLookup returning live INR listings for Yoga Slim & Inspiron (no real internet in pytest)
+    lookup_calls = []
+
+    def fake_search(q):
+        lookup_calls.append(q)
+        return [
+            {"href": "https://www.cashify.in/p1", "title": q + " refurbished", "body": q},
+            {"href": "https://www.sahivalue.com/p2", "title": q + " renewed", "body": q},
+            {"href": "https://www.refurb.in/p3", "title": q + " used", "body": q},
+            {"href": "https://www.secondhand.in/p4", "title": q + " good", "body": q},
+        ]
+
+    def fake_fetch(url):
+        if "cashify" in url:
+            price = "52000"
+        elif "sahivalue" in url:
+            price = "55000"
+        elif "refurb" in url:
+            price = "58000"
+        else:
+            price = "54000"
+        name = "Lenovo Yoga Slim 9i Ultra" if "9i" in url or "yoga" in str(lookup_calls[-1]).lower() else str(lookup_calls[-1]).split(" refurbished")[0]
+        return (
+            f'<script type="application/ld+json">{{"@type":"Product","name":"{name} Refurbished",'
+            f'"offers":{{"@type":"Offer","price":"{price}","priceCurrency":"INR",'
+            f'"itemCondition":"https://schema.org/RefurbishedCondition"}}}}</script>'
+        )
+
+    ol = OpenLookup(search=fake_search, llm=None, fetcher=fake_fetch, robots=lambda u: True)
+    monkeypatch.setattr(app_module, "_lookup", ol)
+
+    r = client.post(
+        "/api/deals/upload",
+        headers={"X-Admin-Token": "secret"},
+        files={"file": ("qa_six_bugs.xlsx", buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        data={"title": "Six Bugs QA"},
+    )
+    assert r.status_code == 200, r.text
+    d = r.json()
+    did = d["id"]
+
+    # Bug 6: picked Assets sheet over 20-row Instructions sheet
+    assert "Assets" in d["notes"]
+    # Bug 4: Yoga Slim, ZenBook, iMac classified cleanly (not review_required)
+    cats_by_model = {ln["model"]: ln for ln in d["lines"]}
+    assert cats_by_model["Lenovo Yoga Slim 9i Ultra"]["category"] == "laptop"
+    assert cats_by_model["Asus ZenBook 14"]["category"] == "laptop"
+    assert cats_by_model["Apple iMac 24 inch"]["category"] == "desktop_pc"
+    # Bug 5: Copper scrap used Weight (kg)=150 instead of Qty=1
+    cu = next(ln for ln in d["lines"] if ln["category"] == "copper_scrap")
+    assert cu["qty"] == 150 and cu["total_kg"] == 150.0
+    # Live resale lookup ran on Excel upload and hit exact model
+    assert d["lookup_summary"]["checked"] >= 3 and d["lookup_summary"]["live_hits"] >= 1
+    yoga = cats_by_model["Lenovo Yoga Slim 9i Ultra"]
+    assert yoga["basis"] == "market" and yoga["gross_used_inr"] > 80000
+
+    # Bug 1 & Bug 2: invalid qty and invalid enums return HTTP 400 (never 500 or silent bogus saves)
+    assert client.put(f"/api/deals/{did}/config", headers={"X-Admin-Token": "secret"}, json={"bid_mode": "bogus"}).status_code == 400
+    assert client.put(f"/api/deals/{did}/config", headers={"X-Admin-Token": "secret"}, json={"epr_mode": "bogus"}).status_code == 400
+    assert client.put(f"/api/deals/{did}/config", headers={"X-Admin-Token": "secret"}, json={"wipe_mode": "bogus"}).status_code == 400
+    assert client.put(f"/api/deals/{did}/config", headers={"X-Admin-Token": "secret"}, json={"line_updates": [{"id": yoga["id"], "qty": "abc"}]}).status_code == 400
+    assert client.put(f"/api/deals/{did}/config", headers={"X-Admin-Token": "secret"}, json={"line_updates": [{"id": yoga["id"], "condition": "broken_invalid"}]}).status_code == 400
+    assert client.put(f"/api/deals/{did}/config", headers={"X-Admin-Token": "secret"}, json={"line_updates": [{"id": yoga["id"], "age_band": "super_old"}]}).status_code == 400
+
+    # Tier toggle stays instant without re-running live lookup
+    calls_before_tier = len(lookup_calls)
+    tier_r = client.put(f"/api/deals/{did}/config", headers={"X-Admin-Token": "secret"}, json={"bid_mode": "safe"})
+    assert tier_r.status_code == 200 and len(lookup_calls) == calls_before_tier and "lookup_summary" not in tier_r.json()
+
+    # Bug 3: remapping review_required sofa -> desktop_pc clears unrecognized_category flag AND deal warning
+    sofa = next(ln for ln in d["lines"] if ln["category"] == "review_required")
+    assert "unrecognized_category" in sofa["risk_flags"]
+    assert any("unrecognized" in w.lower() for w in d["warnings"])
+    fixed = client.put(f"/api/deals/{did}/config", headers={"X-Admin-Token": "secret"}, json={
+        "line_updates": [{"id": sofa["id"], "category": "desktop_pc", "model": "Dell OptiPlex 3070", "qty": 3, "condition": "working", "age_band": "3to6"}],
+    })
+    assert fixed.status_code == 200, fixed.text
+    fd = fixed.json()
+    fixed_ln = next(ln for ln in fd["lines"] if ln["id"] == sofa["id"])
+    assert "unrecognized_category" not in fixed_ln["risk_flags"]
+    assert "missing_model" not in fixed_ln["risk_flags"]
+    assert not any("unrecognized" in w.lower() for w in fd["warnings"])
+    # Editing model/category triggered live lookup automatically
+    assert fd["lookup_summary"]["checked"] == 1
+
+    # Explicit refresh-prices endpoint refreshes all working lines live
+    ref_r = client.post(f"/api/deals/{did}/refresh-prices", headers={"X-Admin-Token": "secret"})
+    assert ref_r.status_code == 200 and ref_r.json()["lookup_summary"]["checked"] >= 4
+    monkeypatch.setattr(app_module, "_lookup", None)
+
+
+def test_phase1_epr_table3_gst_rcm_tds_mdm_audit_and_brsr_split():
+    from reway_agent import epr, audit, compliance, certificates, deal_engine, store
+
+    # 1. EPR Table 3 floor/ceiling + safe migration of untouched legacy default (22/73 -> 34/112)
+    with store._conn() as c:
+        c.execute(
+            "UPDATE epr_rates SET rate_floor_inr_kg=22.0, rate_ceiling_inr_kg=73.0, active_rate_inr_kg=22.0 WHERE schedule_code='ITEW_CORE'"
+        )
+    epr.init_tables()
+    rates = {r["schedule_code"]: r for r in epr.list_rates()}
+    assert rates["ITEW_CORE"]["rate_floor_inr_kg"] == 34.0 and rates["ITEW_CORE"]["rate_ceiling_inr_kg"] == 112.0
+    assert rates["CEEW_LARGE"]["rate_floor_inr_kg"] == 22.0 and rates["CEEW_LARGE"]["rate_ceiling_inr_kg"] == 74.0
+    assert rates["CEEW_SMALL"]["category_group"] == "LSEEW" and rates["CEEW_SMALL"]["rate_floor_inr_kg"] == 23.0
+
+    # 2. GST RCM (unregistered) vs 2% TDS (registered > Rs. 2.5L) + HSN 8549 / Ch. 72-81
+    demo = client.post("/api/deals/demo?reset=true").json()
+    did = demo["id"]
+    reg = client.put(f"/api/deals/{did}/config", json={"seller_type": "registered", "hsn_scope": "8549"}).json()
+    assert reg["tax_summary"]["gst_tds_inr"] == round(reg["active_bid_inr"] * 0.02, 2)
+    assert reg["tax_summary"]["rcm_cash_inr"] == 0.0 and reg["tax_summary"]["gstr7_required"]
+    unreg = client.put(f"/api/deals/{did}/config", json={"seller_type": "unregistered", "hsn_scope": "72_81"}).json()
+    assert unreg["tax_summary"]["rcm_cash_inr"] == round(unreg["active_bid_inr"] * 0.18, 2)
+    assert unreg["tax_summary"]["rcm_einvoice_required"] and unreg["tax_summary"]["wc_carry_30d_inr"] > 0
+
+    # 3. MDM / cloud enrollment lock (10d haircut vs 35d scrap floor cutoff)
+    lap = next(ln for ln in unreg["lines"] if ln["category"] == "laptop" and ln["condition"] == "working")
+    base_bid = lap["bid_unit_inr"]
+    mdm_10 = client.put(f"/api/deals/{did}/config", json={"line_updates": [{"id": lap["id"], "mdm_status": "enrolled_abm", "mdm_days_locked": 10}]}).json()
+    l10 = next(ln for ln in mdm_10["lines"] if ln["id"] == lap["id"])
+    assert "mdm_unenroll_pending" in l10["risk_flags"] and l10["bid_unit_inr"] < base_bid
+    mdm_35 = client.put(f"/api/deals/{did}/config", json={"line_updates": [{"id": lap["id"], "mdm_status": "enrolled_abm", "mdm_days_locked": 35}]}).json()
+    l35 = next(ln for ln in mdm_35["lines"] if ln["id"] == lap["id"])
+    assert "mdm_30d_cutoff" in l35["risk_flags"] and l35["bid_unit_inr"] < l10["bid_unit_inr"]
+
+    # 4. Audit >5% CPCB variance threshold, GST e-invoice IRN, electricity kWh/MT, photo EXIF & NIST Rev.2 fields
+    exp_kg = float(mdm_35["total_mass_kg"])
+    wb_net = round(exp_kg * 1.07, 1)  # +7% -> triggers >5% CPCB audit alert, NOT >10% critical flag!
+    secret_irn = "IRN" + "9" * 61
+    sl = client.post(f"/api/deals/{did}/weighbridge", json={
+        "site": "Gurugram", "slip_no": "WB-PH1", "gross_kg": wb_net + 500, "tare_kg": 500, "net_kg": wb_net,
+        "gst_einvoice_irn": secret_irn, "electricity_kwh": 120.0,
+    })
+    assert sl.status_code == 200
+    rec = client.get(f"/api/deals/{did}/audit").json()["reconciliation"]
+    assert rec["weight_audit_flag"] and not rec["weight_flag"]
+    assert rec["einvoice_linked_count"] >= 1 and rec["kwh_per_mt"] and rec["retention_until"].endswith("-12-31")
+    exif = audit.inspect_photo_exif(png())
+    assert exif["status"] == "missing_exif" and len(exif["sha256"]) == 64
+
+    # 5. BRSR P2 vs P6 anti-double-counting split + redacted public verify (no raw IRN leaked)
+    brsr_cert = client.post(f"/api/deals/{did}/certificates", json={"cert_type": "brsr_pack"}).json()
+    assert brsr_cert["summary"]["p6_operational_waste_kg"] == 0.0
+    assert brsr_cert["summary"]["p2_epr_streams_kg"]["ewaste_itew_ceew_kg"] > 0
+    assert brsr_cert["summary"]["p2_epr_streams_kg"]["battery_bwmr_kg"] > 0
+    assert client.get(f"/api/certificates/{brsr_cert['id']}/pdf").content.startswith(b"%PDF")
+    ver = client.get(f"/api/verify/{brsr_cert['id']}").json()
+    assert ver["nist_standard"].startswith("NIST SP 800-88 Rev.2")
+    assert secret_irn not in str(ver)
+    brsr_csv = client.get(f"/api/deals/{did}/export/brsr.csv").content.decode("utf-8")
+    assert "BRSR_P2_SPLIT" in brsr_csv and "P2_BATTERY_BWMR" in brsr_csv
+
+    # 6. Compliance preview includes updated rules (GST RCM/TDS, 5% audit, Li-ion DG, DPDP Rules 2025)
+    comp = compliance.build("IN", data_bearing_units=2, categories={"laptop", "li_ion_battery"}, hazard_ids={"li_ion"})
+    rule_ids = {o["id"] for o in comp["obligations"]}
+    assert {"gst_rcm_tds", "ewaste_returns", "li_ion_dg", "data"} <= rule_ids
+    assert "Rev.2" in comp["data_sanitization"]["standard"]
+
+
+def test_phases_2_to_4_gst_battery_assay_weighment_transfers_and_brsr_json():
+    from datetime import date, timedelta
+    from reway_agent import deal_engine
+
+    demo = client.post("/api/deals/demo?reset=true").json()
+    did = demo["id"]
+
+    # 1. Server part-out (+28%) & packaging-weight EPR exclusion (pkg_weight_pct)
+    srv = next((ln for ln in demo["lines"] if ln["category"] == "server" and ln["condition"] == "working"), None)
+    if srv is None:
+        # Use a custom CSV with a working server line to verify server_mode + pkg_weight_pct directly
+        srv_csv = (
+            "Item Description,Qty,Working Status,Purchase Year,Office\n"
+            "Dell PowerEdge R740 Rack Server,2,Working,2022,Gurugram\n"
+            "Dell Latitude 5420,4,Working,2022,Gurugram\n"
+        ).encode("utf-8")
+        srv_deal = client.post(
+            "/api/deals/upload",
+            headers={"X-Admin-Token": "secret"},
+            files={"file": ("srv.csv", srv_csv, "text/csv")},
+            data={"title": "Server Partout Test", "live_lookup": "false"},
+        ).json()
+        sid = srv_deal["id"]
+        hdr = {"X-Admin-Token": "secret"}
+        srv = next(ln for ln in srv_deal["lines"] if ln["category"] == "server")
+    else:
+        sid = did
+        hdr = {}
+
+    whole = client.put(f"/api/deals/{sid}/config", headers=hdr, json={"server_mode": "whole"}).json()
+    part = client.put(f"/api/deals/{sid}/config", headers=hdr, json={"server_mode": "partout"}).json()
+    sw = next(ln for ln in whole["lines"] if ln["id"] == srv["id"])
+    sp = next(ln for ln in part["lines"] if ln["id"] == srv["id"])
+    assert abs(sp["gross_used_inr"] - round(sw["gross_used_inr"] * 1.28, 2)) <= 1.0
+
+    # pkg_weight_pct = 30 reduces EPR by 30%
+    epr_before = sp["epr_inr"]
+    boxed = client.put(f"/api/deals/{sid}/config", headers=hdr, json={"line_updates": [{"id": srv["id"], "pkg_weight_pct": 30}]}).json()
+    sb = next(ln for ln in boxed["lines"] if ln["id"] == srv["id"])
+    assert epr_before > 0 and abs(sb["epr_inr"] - round(epr_before * 0.70, 2)) <= 1.0
+
+    # 2. GST Ops: registered rejects RCM bundle (400); GSTR-7 CSV has 2% TDS; unregistered creates RCM e-invoice + credit note
+    reg = client.put(f"/api/deals/{did}/config", json={"seller_type": "registered", "hsn_scope": "8549"}).json()
+    assert client.post(f"/api/deals/{did}/tax/rcm-bundle", json={}).status_code == 400
+    gstr7 = client.get(f"/api/deals/{did}/tax/gstr7.csv")
+    assert gstr7.status_code == 200 and b"2.0" in gstr7.content
+
+    client.put(f"/api/deals/{did}/config", json={"seller_type": "unregistered", "hsn_scope": "72_81"})
+    rcm = client.post(f"/api/deals/{did}/tax/rcm-bundle", json={"supplier_name": "Walk-in Vendor"})
+    assert rcm.status_code == 200, rcm.text
+    ein = rcm.json()["einvoice"]
+    assert ein["TranDtls"]["RegRev"] == "Y" and ein["TranDtls"]["RcmInward"] == "Y"
+    assert ein["ItemList"][0]["HsnCd"] == "7404"
+
+    cn = client.post(f"/api/deals/{did}/tax/credit-note", json={"doc_type": "credit_note", "amount_inr": 15000, "reason": "Assay variance"})
+    assert cn.status_code == 200 and cn.json()["doc_no"].startswith("CN-")
+    tax_docs = client.get(f"/api/deals/{did}/tax").json()["documents"]
+    assert {d["doc_type"] for d in tax_docs} >= {"rcm_bundle", "credit_note"}
+
+    # 3. Battery / Black Mass: DGFT 49/2026-27 hard-blocks Li-ion black-mass export; domestic >30% SoC flags all checks
+    bm_res = client.get("/api/battery/benchmarks")
+    assert bm_res.status_code == 200 and len(bm_res.json()["benchmarks"]) == 4
+    blocked = client.post(f"/api/deals/{did}/batteries", json={
+        "lot_ref": "BM-EXP", "chemistry": "LCO", "net_kg": 25, "black_mass_kg": 10, "destination": "export",
+    })
+    assert blocked.status_code == 400 and "49/2026-27" in blocked.json()["detail"]
+    dom = client.post(f"/api/deals/{did}/batteries", json={
+        "lot_ref": "BM-DOM", "chemistry": "LCO", "net_kg": 25, "black_mass_kg": 10, "destination": "domestic", "soc_pct": 45,
+    })
+    assert dom.status_code == 200, dom.text
+    flags = set(dom.json()["flags"])
+    assert {"iata_soc_over_30pct", "un383_qr_missing", "discharge_log_pending", "fire_separation_check", "form10_manifest_pending"} <= flags
+
+    # 4. Assays & CCC + Dual-Weighment (>5% dispute + expired e-Way Bill)
+    ay = client.post(f"/api/deals/{did}/assays", json={
+        "form6_lot_ref": "F6-101", "metal": "Cu", "gross_lot_kg": 100, "moisture_pct": 2.0,
+        "provisional_inr": 100000, "final_assay_inr": 93000, "tc_rc_fee_inr": 3000,
+        "payout_date": "2026-12-01", "assay_settled_date": "2026-12-16",
+    })
+    assert ay.status_code == 200
+    ay_open = client.post(f"/api/deals/{did}/assays", json={
+        "form6_lot_ref": "F6-102", "metal": "Au", "gross_lot_kg": 5, "provisional_inr": 50000,
+    })
+    assert ay_open.status_code == 200
+    ays = client.get(f"/api/deals/{did}/assays").json()
+    settled = next(r for r in ays["rows"] if r["form6_lot_ref"] == "F6-101")
+    assert settled["net_assay_inr"] == 90000.0 and settled["variance_pct"] == -10.0 and settled["suggest_credit_note"]
+    assert ays["summary"]["avg_ccc_days"] == 15.0 and ays["summary"]["open_unsettled_inr"] == 50000.0
+
+    past_dt = (date.today() - timedelta(days=5)).isoformat()
+    dw = client.post(f"/api/deals/{did}/weighments", json={
+        "site": "Noida", "site_dispatch_kg": 500, "plant_receipt_kg": 465, "seal_no": "SL-9",
+        "eway_bill_no": "EWB-77", "eway_valid_until": past_dt,
+    })
+    assert dw.status_code == 200 and dw.json()["dispute_flag"] and dw.json()["variance_pct"] == -7.0
+    dw_list = client.get(f"/api/deals/{did}/weighments").json()
+    assert dw_list[0]["eway_expired"]
+
+    # 5. Two-sided EPR portal transfers + 20% CPCB audit sample CSV
+    fail_tr = client.post(f"/api/deals/{did}/epr-transfers", json={
+        "transfer_ref": "TR-LOCK-FAIL", "schedule_code": "ITEW_CORE", "weight_kg": 50, "status": "locked_ready",
+    })
+    assert fail_tr.status_code == 400
+    ok_tr = client.post(f"/api/deals/{did}/epr-transfers", json={
+        "transfer_ref": "TR-LOCK-OK", "schedule_code": "ITEW_CORE", "weight_kg": 50,
+        "gst_einvoice_irn": "IRN" + "A" * 61, "seller_otp_ok": True, "buyer_pubkey_ok": True, "cto_valid_on_date": True,
+        "status": "locked_ready",
+    })
+    assert ok_tr.status_code == 200 and ok_tr.json()["locked_immutable"]
+    s20 = client.get(f"/api/deals/{did}/audit/sample-20pct.csv")
+    assert s20.status_code == 200 and b"AUDIT_META" in s20.content and b"Sampled Serial" in s20.content
+
+    # 6. BRSR Core FY26-27 9-attribute value-chain responder JSON
+    bj = client.get(f"/api/deals/{did}/export/brsr-valuechain.json")
+    assert bj.status_code == 200
+    bdata = bj.json()
+    assert bdata["schema"] == "SEBI_BRSR_Core_ValueChain_v2026"
+    assert len(bdata["attributes"]) == 9
+    assert bdata["attributes"]["4_embracing_circularity"]["principle_6_own_operational_waste_kg"] == 0.0

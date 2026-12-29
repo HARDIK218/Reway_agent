@@ -142,7 +142,7 @@
       ],
       reway: [
         "Matches wipe report rows to each expected asset/drive serial number and lists every remaining data-bearing drive that still needs wiping or shredding.",
-        "Compares total weighbridge net weight (kg) against the Excel estimate and raises a warning if variance exceeds ±10%.",
+        "Compares total weighbridge net weight (kg) against the Excel estimate — alerts at >5% (CPCB audit limit) and >10% (critical).",
         "Scales BRSR Pack landfill and CO2e totals to actual weighbridge net weight once a slip is recorded.",
         "Appends every wipe, shred, weighbridge, and certificate action to a SHA-256 hash-chained log so tampering breaks verification immediately.",
       ],
@@ -198,7 +198,7 @@
         ["Resell / refurbish", "Working electronics priced from secondary-market listings after refurb margin."],
         ["Reway rate card", "Floor scrap/buyback rate applied when devices are broken, old, or lack a confirmed model."],
         ["Market proof", "Expandable link under each Offer showing real Indian listing count, median, IQR range, and source URLs."],
-        ["Data wipe tag", "Marks storage-bearing items that require NIST SP 800-88 sanitization before resale."],
+        ["Data wipe tag", "Marks storage-bearing items that require NIST SP 800-88 Rev.2 (IEEE 2883) sanitization before resale."],
       ],
       privacy: "Uploaded photos are processed transiently and not stored after quoting. Shareable quote links contain only the itemized estimate.",
       next: { mode: "desk", label: "Back to Deals →" },
@@ -299,7 +299,7 @@
       $("audit-body").classList.toggle("hidden", !has);
       if (has) loadAudit();
     }
-    if (mode === "actuals") loadActuals();
+    if (mode === "actuals") { loadActuals(); loadAssays(); }
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
@@ -314,14 +314,34 @@
   $("btn-audit-go-desk").addEventListener("click", () => setMode("desk"));
   if ($("ov-upload-btn")) $("ov-upload-btn").addEventListener("click", () => $("rfq-file").click());
 
-  function statCard(label, value, foot, iconKey, iconCls = "") {
-    return el("div", { className: "stat-card" },
+  let simDmgPct = 15;
+  let simDropPct = 10;
+  let showAllSites = false;
+
+  function sigMeter(level, title = "") {
+    const cls = level >= 3 ? "s3" : (level === 2 ? "s2" : "s1");
+    return el("span", { className: "sig-meter " + cls, title, "aria-label": title }, el("i"), el("i"), el("i"));
+  }
+
+  function updateSidebarBookmark(d) {
+    const bm = $("side-bookmark");
+    if (!bm) return;
+    if (!d) { bm.classList.add("hidden"); return; }
+    bm.classList.remove("hidden");
+    $("bm-ref").textContent = d.ref_code;
+    $("bm-tier").textContent = d.bid_mode || "target";
+    $("bm-bid").textContent = compactInr(d.active_bid_inr);
+    bm.onclick = () => setMode("desk");
+  }
+
+  function statCard(label, value, foot, iconKey, iconCls = "", opts = {}) {
+    return el("div", { className: "stat-card" + (opts.urgent ? " urgent" : "") },
       el("div", { className: "stat-top" },
         el("span", { textContent: label }),
         el("span", { className: "stat-icon " + iconCls, "aria-hidden": "true" }, svgIcon(ICONS[iconKey] || ICONS.layers))
       ),
-      el("div", { className: "stat-val num", textContent: value }),
-      el("div", { className: "stat-foot", textContent: foot })
+      el("div", { className: "stat-val num" }, el("span", { textContent: value }), opts.extra || ""),
+      el("div", { className: "stat-foot" }, el("span", { textContent: foot }), opts.footExtra || "")
     );
   }
 
@@ -356,11 +376,12 @@
   function renderOverview() {
     const ov = overviewData;
     if (ov) {
+      const mktLvl = (ov.cached_markets || 0) >= 15 ? 3 : ((ov.cached_markets || 0) >= 5 ? 2 : 1);
       $("ov-kpis").replaceChildren(
         statCard("Active bid pipeline", compactInr(ov.pipeline_inr), `${plural(ov.deals_count, "deal")} · ${plural(ov.pipeline_units, "unit")} · ${Number(ov.pipeline_kg).toLocaleString("en-IN")} kg`, "rupee", "blue"),
-        statCard("Master rate card", plural(ov.rate_card_count, "item"), `${plural(ov.categories_count, "category", "categories")} · ${plural(ov.cached_markets, "market feed")}`, "layers"),
+        statCard("Master rate card", plural(ov.rate_card_count, "item"), `${plural(ov.categories_count, "category", "categories")} · ${plural(ov.cached_markets, "market feed")}`, "layers", "", { extra: sigMeter(mktLvl, `Market feed strength: ${ov.cached_markets} cached`), }),
         statCard("CPCB EPR floor", `₹${ov.epr_itew_floor}/kg`, "ITEW schedule · editable in Settings", "shield", "slate"),
-        statCard("DPDP deadline", `${ov.days_to_dpdp} days`, `Enforcement: ${ov.dpdp_deadline}`, "clock", "amber")
+        statCard("DPDP deadline", `${ov.days_to_dpdp} days`, `Enforcement: ${ov.dpdp_deadline}`, "clock", "amber", { urgent: ov.days_to_dpdp <= 180 })
       );
       $("ov-rc-count").textContent = plural(ov.rate_card_count, "item");
       $("ov-rc-body").replaceChildren(...(ov.rate_card_sample || []).map(it => {
@@ -383,6 +404,11 @@
           el("td", { className: "tr num mut", textContent: `₹${rt.ceiling}` })
         )
       ));
+      const eprNote = $("ov-epr-note");
+      if (eprNote) {
+        const metals = (ov.metal_ec_benchmarks || []).map(m => `${m.label}: ₹${m.floor_inr}–₹${m.ceiling_inr}/${m.unit}`).join(" · ");
+        eprNote.textContent = (metals ? `Metal EC floor–ceiling (Tables 1–2): ${metals}. ` : "") + (ov.epr_litigation_note || "");
+      }
     }
 
     const dBody = $("ov-deals-body");
@@ -415,51 +441,84 @@
       const wfSub = $("ov-wf-sub");
       if (wfSub) wfSub.textContent = `${d.ref_code} · total recovery + EPR = ${inr(denom)}`;
       const wfRows = [
-        ["Gross recovery (resale / floor)", inr(d.total_gross_inr), (100 * d.total_gross_inr) / denom, "", pctOf(d.total_gross_inr), ""],
+        ["Gross recovery", inr(d.total_gross_inr), (100 * d.total_gross_inr) / denom, "", pctOf(d.total_gross_inr), ""],
         ["CPCB EPR credits", d.include_epr ? `+${inr(eprVal)}` : "₹0", (100 * eprVal) / denom, "blue", d.include_epr ? pctOf(eprVal) : "off", ""],
         ["Refurbishment", `−${inr(d.total_refurb_inr)}`, (100 * d.total_refurb_inr) / denom, "neg", pctOf(d.total_refurb_inr), ""],
-        ["Wipe & hazard handling", `−${inr(d.total_wipe_inr + d.total_hazard_inr)}`, (100 * (d.total_wipe_inr + d.total_hazard_inr)) / denom, "amber", pctOf(d.total_wipe_inr + d.total_hazard_inr), ""],
-        ["Multi-site pickup freight", `−${inr(d.total_logistics_inr)}`, (100 * d.total_logistics_inr) / denom, "amber", pctOf(d.total_logistics_inr), ""],
-        ["Break-even max bid", inr(d.max_break_even_inr), (100 * Math.max(0, d.max_break_even_inr)) / denom, "slate", pctOf(d.max_break_even_inr), "wf-sub"],
+        ["Wipe & hazard", `−${inr(d.total_wipe_inr + d.total_hazard_inr)}`, (100 * (d.total_wipe_inr + d.total_hazard_inr)) / denom, "amber", pctOf(d.total_wipe_inr + d.total_hazard_inr), ""],
+        ["Pickup freight", `−${inr(d.total_logistics_inr)}`, (100 * d.total_logistics_inr) / denom, "amber", pctOf(d.total_logistics_inr), ""],
+        ["Break-even max", inr(d.max_break_even_inr), (100 * Math.max(0, d.max_break_even_inr)) / denom, "slate", pctOf(d.max_break_even_inr), "wf-sub"],
         [`Selected bid (${d.bid_mode})`, inr(d.active_bid_inr), (100 * Math.max(0, d.active_bid_inr)) / denom, "", pctOf(d.active_bid_inr), "wf-final"],
       ];
+      const nChips = [
+        ["Resale / floor", shortAmt(d.total_gross_inr), () => setMode("desk")],
+        ["EPR credits", d.include_epr ? `+${shortAmt(eprVal)}` : "Off", () => setMode("desk")],
+        ["Refurb & wipe", `−${shortAmt(d.total_refurb_inr + d.total_wipe_inr + d.total_hazard_inr)}`, () => setMode("desk")],
+        ["Site freight", `−${shortAmt(d.total_logistics_inr)}`, () => setMode("desk")],
+        ["Proj. profit", shortAmt(d.max_break_even_inr - d.active_bid_inr), () => setMode("desk")],
+      ];
       wf.replaceChildren(
-        el("table", { className: "wf-table" },
-          el("tbody", {},
-            ...wfRows.map(([lbl, amt, pct, cls, share, trCls]) =>
-              el("tr", { className: trCls },
-                el("td", { textContent: lbl }),
-                el("td", { className: "wf-bar-cell" },
-                  el("div", { className: "bar-track", style: "height:7px;" },
-                    el("div", { className: "bar-fill " + cls, style: `width:${pct > 0 ? Math.max(1.5, Math.min(100, pct)) : 0}%` })
+        el("div", { className: "bridge-grid" },
+          el("div", { className: "narrative-chips" },
+            ...nChips.map(([k, v, fn]) =>
+              el("button", { type: "button", className: "n-chip", onclick: fn },
+                el("span", { textContent: k }),
+                el("b", { textContent: v })
+              )
+            )
+          ),
+          el("div", { className: "dot-plot" },
+            el("table", { className: "wf-table" },
+              el("tbody", {},
+                ...wfRows.map(([lbl, amt, pct, cls, share, trCls]) =>
+                  el("tr", { className: trCls },
+                    el("td", { textContent: lbl }),
+                    el("td", { className: "wf-bar-cell" },
+                      el("div", { className: "bar-track", style: "height:7px;" },
+                        el("div", { className: "bar-fill " + cls, style: `width:${pct > 0 ? Math.max(1.5, Math.min(100, pct)) : 0}%` })
+                      )
+                    ),
+                    el("td", { className: "tr mut num", style: "font-size:11px;width:50px;", textContent: share }),
+                    el("td", { className: "tr num", style: "font-weight:650;white-space:nowrap;", textContent: amt })
                   )
-                ),
-                el("td", { className: "tr mut num", style: "font-size:11.5px;width:54px;", textContent: share }),
-                el("td", { className: "tr num", style: "font-weight:650;white-space:nowrap;", textContent: amt })
+                )
               )
             )
           )
         )
       );
-      const maxKg = Math.max(...(d.sites || []).map(s => s.kg), 1);
-      $("ov-sites-meta").textContent = `${plural(d.sites.length, "site")} · ${Number(d.total_mass_kg).toLocaleString("en-IN")} kg`;
-      sb.replaceChildren(...(d.sites || []).map(s => {
-        const ratePerKg = s.kg > 0 ? (s.cost_mid_inr / s.kg).toFixed(1) : "0.0";
-        const modeTag = s.mode === "b2b_ptl" ? "Surface PTL" : "Porter NCR";
-        return el("div", { className: "bar-row" },
-          el("div", { className: "bar-head" },
-            el("span", {},
-              el("b", { textContent: s.site }),
-              el("span", { className: "tag " + (s.mode === "b2b_ptl" ? "blue" : "slate"), style: "margin-left:6px;font-size:10px;padding:1px 6px;", textContent: modeTag }),
+      const sites = d.sites || [];
+      const maxKg = Math.max(...sites.map(s => s.kg), 1);
+      const visibleSites = showAllSites ? sites : sites.slice(0, 5);
+      $("ov-sites-meta").textContent = `${plural(sites.length, "site")} · ${Number(d.total_mass_kg).toLocaleString("en-IN")} kg`;
+      const siteList = el("div", { className: "barlist" },
+        ...visibleSites.map(s => {
+          const ratePerKg = s.kg > 0 ? (s.cost_mid_inr / s.kg).toFixed(1) : "0.0";
+          const modeTag = s.mode === "b2b_ptl" ? "Surface PTL" : "Porter NCR";
+          const pct = Math.max(4, Math.min(100, (100 * s.kg) / maxKg));
+          return el("div", { className: "barlist-row" },
+            el("div", { className: "barlist-fill " + (s.mode === "b2b_ptl" ? "blue" : ""), style: `width:${pct}%` }),
+            el("div", { className: "barlist-main" },
+              el("div", { style: "display:flex;align-items:center;gap:6px;flex-wrap:wrap;" },
+                el("b", { style: "font-size:12.5px;", textContent: s.site }),
+                el("span", { className: "tag " + (s.mode === "b2b_ptl" ? "blue" : "slate"), style: "font-size:10px;padding:1px 6px;", textContent: modeTag })
+              ),
               el("div", { className: "mut", style: "font-size:11px;", textContent: `${Number(s.distance_km).toLocaleString("en-IN")} km · ₹${ratePerKg}/kg · ${s.vehicle}` })
             ),
-            el("b", { className: "num", style: "white-space:nowrap;", textContent: `${Number(s.kg).toLocaleString("en-IN")} kg · ${inr(s.cost_mid_inr)}` })
-          ),
-          el("div", { className: "bar-track" },
-            el("div", { className: "bar-fill " + (s.mode === "b2b_ptl" ? "blue" : ""), style: `width:${Math.max(2, Math.min(100, (100 * s.kg) / maxKg))}%` })
-          )
-        );
-      }));
+            el("div", { className: "barlist-val" },
+              el("b", { style: "font-size:12.5px;", textContent: `${Number(s.kg).toLocaleString("en-IN")} kg` }),
+              el("div", { className: "mut", style: "font-size:11px;", textContent: inr(s.cost_mid_inr) })
+            )
+          );
+        })
+      );
+      if (sites.length > 5) {
+        siteList.append(el("button", {
+          type: "button", className: "ghost sm", style: "align-self:flex-start;margin-top:4px;",
+          textContent: showAllSites ? "Show fewer" : `Show all ${sites.length} sites`,
+          onclick: () => { showAllSites = !showAllSites; renderOverview(); }
+        }));
+      }
+      sb.replaceChildren(siteList);
     }
   }
 
@@ -569,15 +628,85 @@
     );
   }
 
-  function renderTierCard(id, bidVal, maxBe, denom) {
+  function renderTierCard(id, bidVal, maxBe, denom, costsTotal) {
     const card = $(id);
     if (!card) return;
-    const profit = maxBe - bidVal;
-    const pct = denom > 0 ? ((100 * profit) / denom).toFixed(1) : "0.0";
+    const profit = Math.max(0, maxBe - bidVal);
+    const pct = denom > 0 ? ((100 * (maxBe - bidVal)) / denom).toFixed(1) : "0.0";
     const valNode = card.querySelector("[data-val]");
     const subNode = card.querySelector("[data-sub]");
+    const segNode = card.querySelector("[data-seg]");
     if (valNode) valNode.textContent = inr(bidVal);
-    if (subNode) subNode.textContent = `Profit ${inr(profit)} · ${pct}% of recovery`;
+    if (subNode) subNode.textContent = `Profit ${inr(maxBe - bidVal)} · ${pct}% of recovery`;
+    if (segNode && denom > 0) {
+      const bidPct = Math.max(0, (100 * bidVal) / denom);
+      const costPct = Math.max(0, (100 * costsTotal) / denom);
+      const profPct = Math.max(0, (100 * profit) / denom);
+      segNode.replaceChildren(
+        el("i", { style: `width:${bidPct}%;background:var(--indigo);`, title: `Bid: ${inr(bidVal)}` }),
+        el("i", { style: `width:${costPct}%;background:#d97706;`, title: `Costs: ${inr(costsTotal)}` }),
+        el("i", { style: `width:${profPct}%;background:var(--brand-2);`, title: `Profit: ${inr(maxBe - bidVal)}` })
+      );
+    }
+  }
+
+  function renderStressSim(d) {
+    const sim = $("d-stress-sim");
+    if (!sim || !d) return;
+    const dmgBase = (d.lines || []).reduce((acc, l) => {
+      if (l.condition === "working" && ["market", "refurb_listing", "seed_resale"].includes(l.basis)) {
+        return acc + Math.max(0, (l.gross_used_inr - l.refurb_cost_inr) - l.scrap_inr);
+      }
+      return acc;
+    }, 0);
+    const resaleBase = (d.lines || []).reduce((acc, l) => {
+      return ["market", "refurb_listing", "seed_resale"].includes(l.basis) ? acc + l.gross_used_inr : acc;
+    }, 0);
+    const baseProf = d.max_break_even_inr - d.active_bid_inr;
+
+    const dmgValLbl = el("b", { className: "num", textContent: `${simDmgPct}%` });
+    const dropValLbl = el("b", { className: "num", textContent: `${simDropPct}%` });
+    const shockEl = el("b", { className: "num" });
+    const netEl = el("b", { className: "num" });
+    const netNode = el("div", { className: "sim-node" }, el("span", { textContent: "Simulated profit" }), netEl);
+
+    const calc = () => {
+      const dmgLoss = dmgBase * (simDmgPct / 100);
+      const dropLoss = resaleBase * (simDropPct / 100);
+      const totShock = dmgLoss + dropLoss;
+      const simNet = baseProf - totShock;
+      dmgValLbl.textContent = `${simDmgPct}%`;
+      dropValLbl.textContent = `${simDropPct}%`;
+      shockEl.textContent = `−${inr(totShock)}`;
+      netEl.textContent = inr(simNet);
+      netNode.className = "sim-node" + (simNet < 0 ? " neg" : "");
+    };
+
+    const dmgSlider = el("input", { type: "range", min: 0, max: 60, step: 5, value: simDmgPct });
+    const dropSlider = el("input", { type: "range", min: 0, max: 30, step: 2, value: simDropPct });
+    dmgSlider.addEventListener("input", () => { simDmgPct = Number(dmgSlider.value); calc(); });
+    dropSlider.addEventListener("input", () => { simDropPct = Number(dropSlider.value); calc(); });
+
+    sim.replaceChildren(
+      el("div", { className: "sim-grid" },
+        el("div", { className: "sim-ctrl" },
+          el("div", { className: "sim-ctrl-head" }, el("span", { textContent: "Arrives damaged / locked" }), dmgValLbl),
+          dmgSlider
+        ),
+        el("div", { className: "sim-ctrl" },
+          el("div", { className: "sim-ctrl-head" }, el("span", { textContent: "Resale market drop" }), dropValLbl),
+          dropSlider
+        )
+      ),
+      el("div", { className: "sim-flow" },
+        el("div", { className: "sim-node" }, el("span", { textContent: "Base profit" }), el("b", { className: "num", textContent: inr(baseProf) })),
+        el("span", { className: "mut", textContent: "→" }),
+        el("div", { className: "sim-node" }, el("span", { textContent: "Shock impact" }), shockEl),
+        el("span", { className: "mut", textContent: "→" }),
+        netNode
+      )
+    );
+    calc();
   }
 
   function renderDeal() {
@@ -612,14 +741,23 @@
       refPill.textContent = d.ref_code;
     }
 
-    renderTierCard("tier-agg", d.bid_aggressive_inr ?? d.active_bid_inr, d.max_break_even_inr, grossTotal);
-    renderTierCard("tier-tgt", d.bid_target_inr ?? d.active_bid_inr, d.max_break_even_inr, grossTotal);
-    renderTierCard("tier-safe", d.bid_safe_inr ?? d.active_bid_inr, d.max_break_even_inr, grossTotal);
+    const costsTotal = d.total_refurb_inr + d.total_wipe_inr + d.total_hazard_inr + d.total_logistics_inr;
+    renderTierCard("tier-agg", d.bid_aggressive_inr ?? d.active_bid_inr, d.max_break_even_inr, grossTotal, costsTotal);
+    renderTierCard("tier-tgt", d.bid_target_inr ?? d.active_bid_inr, d.max_break_even_inr, grossTotal, costsTotal);
+    renderTierCard("tier-safe", d.bid_safe_inr ?? d.active_bid_inr, d.max_break_even_inr, grossTotal, costsTotal);
+    updateSidebarBookmark(d);
+    renderStressSim(d);
 
     $("d-status-sel").value = d.status;
     $("d-epr-toggle").checked = Boolean(d.include_epr);
     $("d-epr-mode").value = d.epr_mode || "active";
     $("d-wipe-mode").value = d.wipe_mode;
+    if ($("d-seller-type")) $("d-seller-type").value = d.seller_type || "registered";
+    if ($("d-hsn-scope")) $("d-hsn-scope").value = d.hsn_scope || "8549";
+    if ($("d-server-mode")) $("d-server-mode").value = d.server_mode || "whole";
+    if ($("exp-gstr7")) $("exp-gstr7").href = `/api/deals/${d.id}/tax/gstr7.csv`;
+    if ($("exp-audit-20")) $("exp-audit-20").href = `/api/deals/${d.id}/audit/sample-20pct.csv`;
+    if ($("exp-brsr-json")) $("exp-brsr-json").href = `/api/deals/${d.id}/export/brsr-valuechain.json`;
     document.querySelectorAll(".tier-card").forEach(btn => {
       btn.classList.toggle("on", btn.getAttribute("data-tier") === d.bid_mode);
     });
@@ -631,8 +769,11 @@
     $("exp-wipe-sample").href = `/api/deals/${d.id}/sample-wipe.csv`;
 
     [["exp-xlsx", `bid-${d.ref_code}.xlsx`], ["exp-prop", `proposal-${d.ref_code}.pdf`],
-     ["exp-memo", `memo-${d.ref_code}.pdf`], ["exp-brsr", `brsr-${d.ref_code}.csv`]].forEach(([id, fname]) => {
+     ["exp-memo", `memo-${d.ref_code}.pdf`], ["exp-brsr", `brsr-${d.ref_code}.csv`],
+     ["exp-wipe-sample", `wipe-sample-${d.ref_code}.csv`], ["exp-gstr7", `gstr7-${d.ref_code}.csv`],
+     ["exp-audit-20", `cpcb-audit-20pct-${d.ref_code}.csv`], ["exp-brsr-json", `brsr-valuechain-${d.ref_code}.json`]].forEach(([id, fname]) => {
       const a = $(id);
+      if (!a) return;
       a.onclick = async ev => {
         if (d.is_demo) return;
         ev.preventDefault();
@@ -654,6 +795,23 @@
       kpi("Freight", inr(-d.total_logistics_inr), plural(d.sites.length, "route")),
       kpi("Break-even max", inr(d.max_break_even_inr), "Before profit margin")
     );
+
+    const taxBox = $("d-tax-strip");
+    if (taxBox) {
+      const tx = d.tax_summary || {};
+      const pills = [el("span", { className: "tag slate", textContent: tx.hsn_label || "HSN 8549" })];
+      if (tx.rcm_cash_inr > 0) {
+        pills.push(el("span", { className: "tag amb", textContent: `Cash RCM 18%: ${inr(tx.rcm_cash_inr)}` }));
+        pills.push(el("span", { className: "tag blue", textContent: "Inward RCM e-Invoice (1 Jan 2027)" }));
+        pills.push(el("span", { className: "tag slate", textContent: `30d carry @12%: ${inr(tx.wc_carry_30d_inr)}` }));
+      } else if (tx.gst_tds_inr > 0) {
+        pills.push(el("span", { className: "tag blue", textContent: `2% GST TDS: ${inr(tx.gst_tds_inr)} (GSTR-7)` }));
+      } else {
+        pills.push(el("span", { className: "tag", textContent: "Registered supply · below ₹2.5L TDS" }));
+      }
+      if (tx.note) pills.push(el("span", { className: "mut", style: "font-size:11.5px;", textContent: tx.note }));
+      taxBox.replaceChildren(...pills);
+    }
 
     $("d-warnings").replaceChildren(...(d.warnings || []).map(w =>
       el("div", { className: "note warn" }, el("span", { textContent: w }))
@@ -725,8 +883,13 @@
       [["working", "Working"], ["damaged", "Damaged"], ["unknown", "Unknown"]].forEach(([v, t]) => condSel.append(el("option", { value: v, textContent: t, selected: v === ln.condition })));
       const ageSel = el("select", { className: "mut", style: "margin-top:2px;font-size:11.5px;" });
       [["unknown", "Age: —"], ["lt3", "<3 yrs"], ["3to6", "3–6 yrs"], ["gt6", ">6 yrs"]].forEach(([v, t]) => ageSel.append(el("option", { value: v, textContent: t, selected: v === ln.age_band })));
+      const mdmSel = el("select", { className: "mut", style: "margin-top:2px;font-size:11px;", title: "MDM / cloud enrollment lock (30d cutoff drops to scrap floor)" });
+      [["clear", "MDM: Clear"], ["enrolled_abm", "Apple ABM"], ["android_ent", "Android Ent."], ["autopilot", "Autopilot"], ["bitlocker_escrow", "BitLocker Key"]].forEach(([v, t]) => mdmSel.append(el("option", { value: v, textContent: t, selected: v === (ln.mdm_status || "clear") })));
+      const mdmDaysInp = el("input", { type: "number", min: 0, max: 365, value: ln.mdm_days_locked || 0, title: "Days locked (≥30d -> scrap floor)", placeholder: "d", className: "num", style: "width:48px;font-size:11px;margin-top:2px;" });
+      mdmDaysInp.classList.toggle("hidden", mdmSel.value === "clear");
+      mdmSel.addEventListener("change", () => { mdmDaysInp.classList.toggle("hidden", mdmSel.value === "clear"); });
 
-      [catSel, modelInp, siteInp, qtyInp, condSel, ageSel].forEach(ctrl => {
+      [catSel, modelInp, siteInp, qtyInp, condSel, ageSel, mdmSel, mdmDaysInp].forEach(ctrl => {
         ctrl.addEventListener("change", () => setLinesDirty(true));
         if (ctrl.tagName === "INPUT") ctrl.addEventListener("input", () => setLinesDirty(true));
       });
@@ -735,7 +898,7 @@
         el("td", { className: "top" }, catSel, modelInp, el("div", { className: "mut", style: "font-size:11px;padding-left:6px;margin-top:2px;", textContent: ln.source_note })),
         el("td", { className: "top" }, siteInp, el("div", { className: "mut", style: "font-size:11px;padding-left:6px;margin-top:2px;", textContent: `${Number(ln.total_kg || 0).toFixed(1)} kg` })),
         el("td", { className: "top tr" }, qtyInp),
-        el("td", { className: "top" }, condSel, ageSel),
+        el("td", { className: "top" }, condSel, ageSel, el("div", { style: "display:flex;gap:3px;align-items:center;" }, mdmSel, mdmDaysInp)),
         el("td", { className: "top tr num" },
           el("div", { style: "font-weight:620;", textContent: inr(ln.gross_used_inr) }),
           el("div", { className: "mut", style: "font-size:11px;", textContent: `EPR ${inr(ln.epr_inr)}` })
@@ -761,6 +924,8 @@
         qty: Math.max(1, parseInt(qtyInp.value) || 1),
         condition: condSel.value,
         age_band: ageSel.value,
+        mdm_status: mdmSel.value,
+        mdm_days_locked: parseInt(mdmDaysInp.value) || 0,
       });
       return tr;
     }));
@@ -788,6 +953,7 @@
       const uniq = [...new Map((d.lines || []).map(l => [l.category, l.label])).entries()];
       catSelAct.replaceChildren(...uniq.map(([k, v]) => el("option", { value: k, textContent: v })));
     }
+    loadTaxDocs();
   }
 
   function applyLineFilters() {
@@ -811,18 +977,31 @@
     });
   });
 
+  function fmtLookupSummary(ls) {
+    if (!ls || !ls.checked) return "";
+    const parts = [`${ls.checked} checked`];
+    if (ls.live_hits) parts.push(`${ls.live_hits} live`);
+    if (ls.cache_hits) parts.push(`${ls.cache_hits} cached`);
+    if (ls.fallbacks) parts.push(`${ls.fallbacks} fallback`);
+    if (ls.timed_out) parts.push(`${ls.timed_out} timed out`);
+    return "Resale lookup: " + parts.join(" · ");
+  }
+
   async function updateDealConfig(patch) {
-    if (!activeDeal) return;
+    if (!activeDeal) return null;
     const r = await fetch(`/api/deals/${activeDeal.id}/config`, {
       method: "PUT",
       headers: { "Content-Type": "application/json", ...authHeaders() },
       body: JSON.stringify(patch),
     });
-    if (!r.ok) { $("rfq-status").textContent = "Connect admin token in Settings."; return; }
-    activeDeal = await r.json();
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 403) { $("rfq-status").textContent = "Connect admin token in Settings."; return null; }
+    if (!r.ok) { $("d-lines-msg").textContent = j.detail || "Reprice failed."; return null; }
+    activeDeal = j;
     renderDeal();
     await loadDealsList();
     await loadOverview();
+    return j;
   }
 
   document.querySelectorAll(".tier-card").forEach(btn => {
@@ -831,13 +1010,44 @@
   $("d-epr-toggle").addEventListener("change", e => updateDealConfig({ include_epr: e.target.checked }));
   $("d-epr-mode").addEventListener("change", e => updateDealConfig({ epr_mode: e.target.value }));
   $("d-wipe-mode").addEventListener("change", e => updateDealConfig({ wipe_mode: e.target.value }));
+  if ($("d-seller-type")) $("d-seller-type").addEventListener("change", e => updateDealConfig({ seller_type: e.target.value }));
+  if ($("d-hsn-scope")) $("d-hsn-scope").addEventListener("change", e => updateDealConfig({ hsn_scope: e.target.value }));
+  if ($("d-server-mode")) $("d-server-mode").addEventListener("change", e => updateDealConfig({ server_mode: e.target.value }));
   $("btn-save-lines").addEventListener("click", async () => {
     if (!activeDeal) return;
     const updates = [...$("d-lines").children].filter(tr => tr._getUpdate).map(tr => tr._getUpdate());
-    $("d-lines-msg").textContent = "Repricing…";
-    await updateDealConfig({ line_updates: updates });
-    $("d-lines-msg").textContent = "Updated.";
+    $("btn-save-lines").disabled = true;
+    $("d-lines-msg").textContent = "Checking live resale prices & repricing…";
+    try {
+      const updated = await updateDealConfig({ line_updates: updates });
+      if (updated) {
+        $("d-lines-msg").textContent = fmtLookupSummary(updated.lookup_summary) || "Updated.";
+      }
+    } finally {
+      $("btn-save-lines").disabled = false;
+    }
   });
+  if ($("btn-refresh-prices")) {
+    $("btn-refresh-prices").addEventListener("click", async () => {
+      if (!activeDeal) return;
+      const btn = $("btn-refresh-prices");
+      btn.disabled = true;
+      $("d-lines-msg").textContent = "Searching live Indian resale listings…";
+      try {
+        const r = await fetch(`/api/deals/${activeDeal.id}/refresh-prices`, { method: "POST", headers: authHeaders() });
+        const j = await r.json().catch(() => ({}));
+        if (r.status === 403) { $("d-lines-msg").textContent = "Connect admin token in Settings."; return; }
+        if (!r.ok) { $("d-lines-msg").textContent = j.detail || "Refresh failed."; return; }
+        activeDeal = j;
+        renderDeal();
+        await loadDealsList();
+        await loadOverview();
+        $("d-lines-msg").textContent = fmtLookupSummary(j.lookup_summary) || "Live prices refreshed.";
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
   $("d-status-sel").addEventListener("change", async e => {
     if (!activeDeal) return;
     const r = await fetch(`/api/deals/${activeDeal.id}/status`, {
@@ -860,14 +1070,14 @@
     const fd = new FormData();
     fd.append("file", f);
     fd.append("title", f.name.replace(/\.(xlsx|xlsm|csv)$/i, ""));
-    $("rfq-status").textContent = "Parsing RFQ workbook…";
+    $("rfq-status").textContent = "Parsing RFQ workbook & checking live India resale prices…";
     try {
       const r = await fetch("/api/deals/upload", { method: "POST", headers: authHeaders(), body: fd });
       const j = await r.json();
       if (r.status === 403) throw new Error("Connect admin token in Settings to upload private RFQs.");
       if (!r.ok) throw new Error(j.detail || "Upload failed.");
       activeDeal = j;
-      $("rfq-status").textContent = "";
+      $("rfq-status").textContent = fmtLookupSummary(j.lookup_summary);
       renderDeal();
       await loadDealsList();
       await loadOverview();
@@ -908,20 +1118,42 @@
       kpi("Audit chain", rec.chain.valid ? "Verified" : "Check required", plural(rec.chain.count, "logged event"))
     );
 
+    const navBadge = $("nav-audit-badge");
+    if (navBadge) {
+      if (rec.pending_wipe_count > 0) {
+        navBadge.textContent = String(rec.pending_wipe_count);
+        navBadge.className = "side-count";
+      } else {
+        navBadge.textContent = "OK";
+        navBadge.className = "side-count ok";
+      }
+    }
+
     const meter = $("aud-recon-meter");
     if (meter) {
       const denom = Math.max(rec.data_bearing_count || 0, 1);
       const donePct = rec.data_bearing_count ? (100 * rec.sanitized_count) / denom : 100;
       const pendPct = Math.max(0, 100 - donePct);
+      const ticks = [];
+      const tickTotal = Math.min(Math.max(rec.data_bearing_count || 0, 0), 90);
+      const okTicks = tickTotal > 0 ? Math.round((rec.sanitized_count / denom) * tickTotal) : 0;
+      for (let i = 0; i < tickTotal; i++) {
+        ticks.push(el("i", { className: i < okTicks ? "ok" : "pend", title: i < okTicks ? "Sanitized" : "Pending wipe / shred" }));
+      }
       meter.replaceChildren(
         el("div", { className: "bar-head", style: "margin-bottom:4px;" },
           el("span", { style: "font-weight:600;", textContent: "Sanitization progress" }),
           el("span", { className: "num mut", textContent: `${Math.round(donePct)}% complete (${rec.sanitized_count} of ${rec.data_bearing_count})` })
         ),
-        el("div", { className: "recon-bar" },
+        el("div", { className: "seg-bar", style: "height:9px;" },
           el("i", { style: `width:${donePct}%;background:var(--brand-2);` }),
           pendPct > 0 ? el("i", { style: `width:${pendPct}%;background:#f59e0b;` }) : ""
-        )
+        ),
+        el("div", { className: "seg-legend", style: "margin-bottom:4px;" },
+          el("span", {}, el("i", { style: "background:var(--brand-2);" }), `${Math.round(donePct)}% sanitized`),
+          el("span", {}, el("i", { style: "background:#f59e0b;" }), `${Math.round(pendPct)}% pending`)
+        ),
+        tickTotal ? el("div", { className: "tick-strip", title: "Each vertical tick represents a data-bearing asset slot" }, ...ticks) : ""
       );
     }
 
@@ -933,7 +1165,21 @@
     }
     if (rec.weight_flag) {
       warnBox.append(el("div", { className: "note warn" },
-        el("span", { textContent: `Weighbridge variance (${rec.weight_variance_pct}%) exceeds ±10% tolerance.` })));
+        el("span", { textContent: `Critical weighbridge variance (${rec.weight_variance_pct}%) exceeds ±10% tolerance.` })));
+    } else if (rec.weight_audit_flag) {
+      warnBox.append(el("div", { className: "note warn" },
+        el("span", { textContent: `Weighbridge variance (${rec.weight_variance_pct}%) exceeds the >5% CPCB audit escalation threshold.` })));
+    }
+    if (rec.slip_count > 0 && !rec.einvoice_ready) {
+      warnBox.append(el("div", { className: "note warn" },
+        el("span", { textContent: `GST e-invoice IRN missing on ${rec.slip_count - rec.einvoice_linked_count} slip(s) — required since Jul 2026 to back EPR credits.` })));
+    }
+    if (rec.key_escrow_pending_count > 0) {
+      warnBox.append(el("div", { className: "note info" },
+        el("span", { textContent: `${rec.key_escrow_pending_count} wiped asset(s) lack NIST Rev.2 cloud key-escrow purge confirmation.` })));
+    }
+    if (rec.retention_until) {
+      warnBox.append(el("div", { className: "mut", style: "font-size:11.5px;margin-top:6px;", textContent: `5-year CPCB audit retention until ${rec.retention_until}` + (rec.kwh_per_mt != null ? ` · Plant power: ${rec.kwh_per_mt} kWh/MT` : "") }));
     }
 
     $("wb-slips").replaceChildren(...(activeAudit.slips.length ? activeAudit.slips.map(sl =>
@@ -946,20 +1192,73 @@
       )
     ) : [el("div", { className: "mut", style: "font-size:12px;", textContent: "No weighbridge slips recorded yet." })]));
 
-    $("aud-certs").replaceChildren(...(activeAudit.certificates.length ? activeAudit.certificates.map(c =>
-      el("div", { className: "ticket-row" },
-        el("div", {},
-          el("b", { textContent: c.batch_no }),
-          el("div", { className: "mut mono", textContent: `${c.cert_type} · ${c.sha256_hash.slice(0, 12)}…` })
-        ),
-        el("div", { style: "display:flex;gap:6px;" },
-          el("a", { href: `/verify/${c.id}`, target: "_blank", rel: "noopener noreferrer", className: "btn ghost sm", textContent: "Verify ↗" }),
-          el("a", { href: `/api/certificates/${c.id}/pdf`, className: "btn sec sm", textContent: "PDF" })
-        )
-      )
-    ) : [el("div", { className: "mut", textContent: "No certificates issued yet." })]));
+    const certBox = $("aud-cert-accordions");
+    if (certBox) {
+      const certsByType = {};
+      (activeAudit.certificates || []).forEach(c => {
+        (certsByType[c.cert_type] = certsByType[c.cert_type] || []).push(c);
+      });
+      const specs = [
+        ["dpdp_cod", "DPDP CoD", "DPDP 2025 · Rev.2", "NIST SP 800-88 Rev.2 (IEEE 2883) destruction cert with verifier, validator & key-escrow fields",
+          rec.dpdp_ready ? `${rec.sanitized_count}/${rec.data_bearing_count}` : `${rec.pending_wipe_count} pending`, rec.dpdp_ready],
+        ["recycling_cert", "Form-6", "E-Waste + IRN", "Authorized recycling manifest with weighbridge weight & Jul 2026 GST e-invoice gate",
+          rec.slip_count ? `${Number(rec.weighbridge_net_kg).toLocaleString("en-IN")} kg` : "No slip", rec.slip_count > 0 && rec.einvoice_ready],
+        ["brsr_pack", "BRSR Pack", "P2 / P6 Split", "Isolated Principle 2 EPR streams vs Principle 6 operational waste (anti-double-counting)",
+          `${(certsByType.brsr_pack || []).length} issued`, (certsByType.brsr_pack || []).length > 0],
+      ];
+      certBox.replaceChildren(...specs.map(([ctype, title, badge, desc, statusLbl, isOk]) => {
+        const list = certsByType[ctype] || [];
+        const issueBtn = el("button", {
+          type: "button", className: "sec sm", textContent: `Issue ${title}`,
+          onclick: async ev => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            const ir = await fetch(`/api/deals/${activeDeal.id}/certificates`, {
+              method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() },
+              body: JSON.stringify({ cert_type: ctype }),
+            });
+            const ij = await ir.json().catch(() => ({}));
+            $("aud-msg").textContent = ir.ok ? `Issued ${ij.batch_no}.` : (ij.detail || "Failed.");
+            loadAudit();
+          }
+        });
+        return el("details", { className: "audit-acc", open: list.length > 0 || ctype === "dpdp_cod" },
+          el("summary", {},
+            el("div", { className: "audit-acc-left" },
+              el("b", { textContent: title }),
+              el("span", { className: "tag slate", style: "font-size:10px;padding:1px 6px;", textContent: badge })
+            ),
+            el("div", { style: "display:flex;align-items:center;gap:8px;" },
+              el("span", { className: "tag dot " + (isOk ? "" : "amb"), textContent: statusLbl }),
+              el("span", { className: "mut", textContent: "▾" })
+            )
+          ),
+          el("div", { className: "audit-acc-body" },
+            el("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;" },
+              el("span", { className: "mut", style: "font-size:12px;", textContent: desc }),
+              issueBtn
+            ),
+            ...(list.length ? list.map(c =>
+              el("div", { className: "ticket-row", style: "padding:6px 0;" },
+                el("div", {},
+                  el("b", { className: "mono", textContent: c.batch_no }),
+                  el("div", { className: "mut mono", style: "font-size:10.5px;", textContent: `SHA-256 ${c.sha256_hash.slice(0, 14)}…` })
+                ),
+                el("div", { style: "display:flex;gap:6px;" },
+                  el("a", { href: `/verify/${c.id}`, target: "_blank", rel: "noopener noreferrer", className: "doc-chip", textContent: "Verify ↗" }),
+                  el("a", { href: `/api/certificates/${c.id}/pdf`, className: "doc-chip", textContent: "PDF" })
+                )
+              )
+            ) : [el("div", { className: "mut", style: "font-size:11.5px;", textContent: "Not issued yet." })])
+          )
+        );
+      }));
+    }
 
     await loadAssets();
+    loadEprTransfers();
+    loadBatteries();
+    loadDualWeighments();
   }
 
   function renderAssetsTable() {
@@ -1082,6 +1381,12 @@
       if (j.net_kg) $("wb-net").value = j.net_kg;
       else syncWbNet();
       $("wb-ocr-msg").textContent = `Extracted ${j.slip_no || "slip"} · ${j.net_kg || $("wb-net").value || "—"} kg`;
+      const pf = j.photo_forensics || {};
+      if ($("wb-exif-msg")) {
+        $("wb-exif-msg").textContent = pf.note ? `Photo check: ${pf.note}` : "";
+        $("wb-exif-msg").dataset.status = pf.status || "";
+        $("wb-exif-msg").dataset.sha = pf.sha256 || "";
+      }
     } catch (err) {
       $("wb-ocr-msg").textContent = err.message;
     }
@@ -1119,27 +1424,22 @@
       gross_kg: gross,
       tare_kg: tare,
       net_kg: net,
+      gst_einvoice_irn: $("wb-irn") ? $("wb-irn").value.trim() : "",
+      electricity_kwh: $("wb-kwh") ? (parseFloat($("wb-kwh").value) || 0) : 0,
+      photo_exif_status: ($("wb-exif-msg") && $("wb-exif-msg").dataset.status) || "",
+      photo_sha256: ($("wb-exif-msg") && $("wb-exif-msg").dataset.sha) || "",
     };
     const r = await fetch(`/api/deals/${activeDeal.id}/weighbridge`, {
       method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify(body),
     });
     const j = await r.json();
     $("aud-msg").textContent = r.ok ? `Saved slip ${j.slip_no} (${j.net_kg} kg).` : (j.detail || "Failed.");
-    if (r.ok) { $("wb-slip").value = ""; $("wb-gross").value = ""; $("wb-tare").value = ""; $("wb-net").value = ""; $("wb-net-hint").textContent = ""; }
+    if (r.ok) {
+      ["wb-slip", "wb-gross", "wb-tare", "wb-net", "wb-irn", "wb-kwh"].forEach(id => { if ($(id)) $(id).value = ""; });
+      $("wb-net-hint").textContent = "";
+      if ($("wb-exif-msg")) { $("wb-exif-msg").textContent = ""; $("wb-exif-msg").dataset.status = ""; $("wb-exif-msg").dataset.sha = ""; }
+    }
     loadAudit();
-  });
-
-  document.querySelectorAll("[data-issue-cert]").forEach(btn => {
-    btn.addEventListener("click", async () => {
-      if (!activeDeal) return;
-      const r = await fetch(`/api/deals/${activeDeal.id}/certificates`, {
-        method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify({ cert_type: btn.getAttribute("data-issue-cert") }),
-      });
-      const j = await r.json();
-      $("aud-msg").textContent = r.ok ? `Issued ${j.batch_no}.` : (j.detail || "Failed.");
-      loadAudit();
-    });
   });
 
   /* ---------- Actuals ---------- */
@@ -1183,6 +1483,15 @@
     if (!r.ok) return;
     const rep = await r.json();
     const s = rep.summary;
+    const strip = $("act-summary-strip");
+    if (strip) {
+      const netVar = (s.total_realized_inr - (s.total_extra_costs_inr || 0)) - s.total_bid_inr;
+      strip.replaceChildren(
+        el("div", {}, el("span", { textContent: "Bid baseline" }), el("b", { className: "num", textContent: inr(s.total_bid_inr) })),
+        el("div", {}, el("span", { textContent: "Net realized" }), el("b", { className: "num", textContent: inr(s.total_realized_inr - (s.total_extra_costs_inr || 0)) })),
+        el("div", {}, el("span", { textContent: "Net variance" }), el("b", { className: "num", style: `color:${s.records && netVar < 0 ? "var(--red)" : "var(--brand)"}`, textContent: s.records ? inr(netVar) : "₹0" }))
+      );
+    }
     $("act-kpis").replaceChildren(
       kpi("Entries", String(s.records)),
       kpi("Bid total", inr(s.total_bid_inr)),
@@ -1216,7 +1525,10 @@
           el("div", { className: "bar-fill " + (b.net_actual_inr < b.bid_inr ? "neg" : ""), style: `width:${Math.max(2, (100 * Math.abs(b.net_actual_inr)) / maxBar)}%` })
         )
       )
-    ) : [el("div", { className: "mut", style: "padding:12px 0;", textContent: "No settlement entries recorded yet. Save a row below to see bid-vs-actual bars." })]));
+    ) : [el("div", { className: "empty-dashed" },
+      el("b", { style: "display:block;color:var(--ink);margin-bottom:3px;", textContent: "No settlements logged yet" }),
+      el("span", { textContent: "Record your first realized category sale below to unlock bid-vs-actual bars and ±10% drift alerts." })
+    )]));
 
     $("act-rows").replaceChildren(...(rep.rows.length ? rep.rows.map(rw =>
       el("tr", {},
@@ -1250,6 +1562,205 @@
       syncActPreview();
     }
     loadActuals();
+  });
+
+  /* ---------- Phase 2-4 Panels: GST Docs, EPR Transfers, Batteries, Dual-Weighment & Assays ---------- */
+  async function loadTaxDocs() {
+    const box = $("tax-docs-list");
+    if (!box || !activeDeal) return;
+    const r = await fetch(`/api/deals/${activeDeal.id}/tax`, { headers: authHeaders() }).catch(() => null);
+    if (!r || !r.ok) return;
+    const j = await r.json();
+    const docs = j.documents || [];
+    box.replaceChildren(...(docs.length ? docs.map(dc =>
+      el("div", { className: "ticket-row" },
+        el("div", {},
+          el("b", { className: "mono", textContent: `${dc.doc_no} (${dc.doc_type})` }),
+          el("div", { className: "mut", style: "font-size:11px;", textContent: `${dc.reason || ""} · HSN ${dc.hsn_code}` })
+        ),
+        el("b", { className: "num", textContent: `${inr(dc.taxable_inr)} (+GST ${inr(dc.gst_inr)})` })
+      )
+    ) : [el("div", { className: "mut", style: "font-size:12px;", textContent: "No tax documents generated for this deal yet." })]));
+  }
+  if ($("btn-rcm-bundle")) $("btn-rcm-bundle").addEventListener("click", async () => {
+    if (!activeDeal) return;
+    const r = await fetch(`/api/deals/${activeDeal.id}/tax/rcm-bundle`, { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify({}) });
+    const j = await r.json().catch(() => ({}));
+    $("tax-msg").textContent = r.ok ? `Generated ${j.doc_no} + ${j.voucher_no} (inward RCM e-invoice draft).` : (j.detail || "Failed.");
+    loadTaxDocs();
+  });
+  if ($("btn-cn-add")) $("btn-cn-add").addEventListener("click", async () => {
+    if (!activeDeal) return;
+    const r = await fetch(`/api/deals/${activeDeal.id}/tax/credit-note`, {
+      method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify({ doc_type: $("cn-type").value, amount_inr: parseFloat($("cn-amt").value) || 0, ref_invoice_no: $("cn-ref").value.trim(), reason: $("cn-reason").value.trim() || "Sec. 15(3)(b) adjustment" }),
+    });
+    const j = await r.json().catch(() => ({}));
+    $("tax-msg").textContent = r.ok ? `Issued ${j.doc_no}.` : (j.detail || "Failed.");
+    if (r.ok) { $("cn-amt").value = ""; $("cn-ref").value = ""; $("cn-reason").value = ""; }
+    loadTaxDocs();
+  });
+
+  async function loadEprTransfers() {
+    const box = $("epr-tr-list");
+    if (!box || !activeDeal) return;
+    const r = await fetch(`/api/deals/${activeDeal.id}/epr-transfers`, { headers: authHeaders() }).catch(() => null);
+    if (!r || !r.ok) return;
+    const rows = await r.json();
+    box.replaceChildren(...(rows.length ? rows.map(t =>
+      el("div", { className: "ticket-row" },
+        el("div", {},
+          el("b", { className: "mono", textContent: `${t.transfer_ref} · ${t.schedule_code}` }),
+          el("div", { className: "mut", style: "font-size:11px;", textContent: `${t.weight_kg} kg · exp. ${t.expires_at} · IRN: ${t.gst_einvoice_irn ? "linked" : "missing"}` })
+        ),
+        el("span", { className: "tag dot " + (t.locked_immutable ? "" : "amb"), textContent: t.status.replace(/_/g, " ") })
+      )
+    ) : [el("div", { className: "mut", style: "font-size:12px;", textContent: "No EPR portal transfers logged yet." })]));
+  }
+  if ($("btn-tr-add")) $("btn-tr-add").addEventListener("click", async () => {
+    if (!activeDeal) return;
+    const r = await fetch(`/api/deals/${activeDeal.id}/epr-transfers`, {
+      method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify({
+        transfer_ref: $("tr-ref").value.trim() || "EPR-TR-01",
+        schedule_code: $("tr-sched").value,
+        weight_kg: parseFloat($("tr-kg").value) || 0,
+        gst_einvoice_irn: $("tr-irn").value.trim(),
+        seller_otp_ok: $("tr-otp").checked,
+        buyer_pubkey_ok: $("tr-pk").checked,
+        cto_valid_on_date: $("tr-cto").checked,
+        status: $("tr-status").value,
+      }),
+    });
+    const j = await r.json().catch(() => ({}));
+    $("epr-tr-msg").textContent = r.ok ? `Saved ${j.transfer_ref} (${j.status}).` : (j.detail || "Blocked.");
+    loadEprTransfers();
+  });
+
+  async function loadBatteries() {
+    const box = $("bt-list");
+    if (!box || !activeDeal) return;
+    const r = await fetch(`/api/deals/${activeDeal.id}/batteries`, { headers: authHeaders() }).catch(() => null);
+    if (!r || !r.ok) return;
+    const j = await r.json();
+    if ($("batt-benchmarks")) {
+      $("batt-benchmarks").textContent = "Indicative black-mass benchmarks (editable): " + (j.benchmarks || []).map(b => `${b.chemistry} ₹${b.inr_per_kg}/kg`).join(" · ");
+    }
+    const lots = j.lots || [];
+    box.replaceChildren(...(lots.length ? lots.map(l =>
+      el("div", { className: "ticket-row" },
+        el("div", {},
+          el("b", { textContent: `${l.lot_ref} · ${l.chemistry} (${l.facility_tier})` }),
+          el("div", { className: "mut", style: "font-size:11px;", textContent: `${l.net_kg} kg (BM ${l.black_mass_kg} kg) · ${l.un_code} · SoC ${l.soc_pct}% · ${l.destination}` }),
+          l.flags.length ? el("div", { style: "display:flex;gap:4px;flex-wrap:wrap;margin-top:3px;" }, ...l.flags.map(f => el("span", { className: "tag amb", textContent: f.replace(/_/g, " ") }))) : ""
+        ),
+        el("b", { className: "num", textContent: inr(l.est_value_inr) })
+      )
+    ) : [el("div", { className: "mut", style: "font-size:12px;", textContent: "No battery / black-mass lots recorded yet." })]));
+  }
+  if ($("btn-bt-add")) $("btn-bt-add").addEventListener("click", async () => {
+    if (!activeDeal) return;
+    const r = await fetch(`/api/deals/${activeDeal.id}/batteries`, {
+      method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify({
+        lot_ref: $("bt-ref").value.trim() || "BATT-01",
+        chemistry: $("bt-chem").value,
+        facility_tier: $("bt-tier").value,
+        net_kg: parseFloat($("bt-kg").value) || 0,
+        black_mass_kg: parseFloat($("bt-bm").value) || 0,
+        soc_pct: parseFloat($("bt-soc").value) || 0,
+        destination: $("bt-dest").value,
+        un_code: $("bt-un").value,
+        form10_no: $("bt-f10").value.trim(),
+        discharge_verified: $("bt-dis").checked,
+        fire_sep_ok: $("bt-fire").checked,
+        un383_qr_ready: $("bt-qr").checked,
+      }),
+    });
+    const j = await r.json().catch(() => ({}));
+    $("bt-msg").textContent = r.ok ? `Saved ${j.lot_ref}.` : (j.detail || "Blocked.");
+    loadBatteries();
+  });
+
+  async function loadDualWeighments() {
+    const box = $("dw-list");
+    if (!box || !activeDeal) return;
+    const r = await fetch(`/api/deals/${activeDeal.id}/weighments`, { headers: authHeaders() }).catch(() => null);
+    if (!r || !r.ok) return;
+    const rows = await r.json();
+    box.replaceChildren(...(rows.length ? rows.map(w =>
+      el("div", { className: "ticket-row" },
+        el("div", {},
+          el("b", { textContent: `${w.site} · ${w.site_dispatch_kg} kg -> ${w.plant_receipt_kg} kg` }),
+          el("div", { className: "mut", style: "font-size:11px;", textContent: `Seal ${w.seal_no || "—"} · e-Way ${w.eway_bill_no || "—"}` + (w.eway_expired ? " (EXPIRED)" : "") })
+        ),
+        el("span", { className: "tag dot " + (w.dispute_flag || w.eway_expired ? "hz" : ""), textContent: `${w.variance_pct > 0 ? "+" : ""}${w.variance_pct}%` })
+      )
+    ) : [el("div", { className: "mut", style: "font-size:12px;", textContent: "No dual-weighment checks logged yet." })]));
+  }
+  if ($("btn-dw-add")) $("btn-dw-add").addEventListener("click", async () => {
+    if (!activeDeal) return;
+    const r = await fetch(`/api/deals/${activeDeal.id}/weighments`, {
+      method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify({
+        site: $("dw-site").value.trim() || "Pickup Site",
+        site_dispatch_kg: parseFloat($("dw-disp").value) || 0,
+        plant_receipt_kg: parseFloat($("dw-recv").value) || 0,
+        seal_no: $("dw-seal").value.trim(),
+        eway_bill_no: $("dw-ewb").value.trim(),
+        eway_valid_until: $("dw-exp").value,
+      }),
+    });
+    const j = await r.json().catch(() => ({}));
+    $("dw-msg").textContent = r.ok ? `Logged (${j.variance_pct}% variance).` : (j.detail || "Failed.");
+    loadDualWeighments();
+  });
+
+  async function loadAssays() {
+    const box = $("ay-list");
+    if (!box || !activeDeal) return;
+    const r = await fetch(`/api/deals/${activeDeal.id}/assays`, { headers: authHeaders() }).catch(() => null);
+    if (!r || !r.ok) return;
+    const j = await r.json();
+    const s = j.summary || {};
+    if ($("assay-ccc-pill")) $("assay-ccc-pill").textContent = s.avg_ccc_days != null ? `Avg CCC: ${s.avg_ccc_days} days` : "Avg CCC: —";
+    if ($("assay-kpis")) $("assay-kpis").replaceChildren(
+      kpi("Assay lots", String(s.count || 0)),
+      kpi("Provisional", inr(s.total_provisional_inr || 0)),
+      kpi("Net final", inr(s.total_net_assay_inr || 0)),
+      kpi("Cash unsettled", inr(s.open_unsettled_inr || 0), `True-up ${inr(s.net_true_up_inr || 0)}`)
+    );
+    const rows = j.rows || [];
+    box.replaceChildren(...(rows.length ? rows.map(a =>
+      el("div", { className: "ticket-row" },
+        el("div", {},
+          el("b", { textContent: `${a.form6_lot_ref} · ${a.metal} (${a.gross_lot_kg} kg)` }),
+          el("div", { className: "mut", style: "font-size:11px;", textContent: `Prov ${inr(a.provisional_inr)} -> Net ${inr(a.net_assay_inr)} (TC/RC ${inr(a.tc_rc_fee_inr)})` }),
+          a.suggest_credit_note ? el("span", { className: "tag amb", style: "margin-top:3px;", textContent: "Suggest Sec. 15(3)(b) note" }) : ""
+        ),
+        el("b", { className: "num", style: `color:${a.variance_inr < 0 ? "var(--red)" : "var(--brand)"}`, textContent: `${inr(a.variance_inr)} (${a.variance_pct > 0 ? "+" : ""}${a.variance_pct}%)` })
+      )
+    ) : [el("div", { className: "mut", style: "font-size:12px;", textContent: "No smelter assay lots recorded yet." })]));
+  }
+  if ($("btn-ay-add")) $("btn-ay-add").addEventListener("click", async () => {
+    if (!activeDeal) return;
+    const r = await fetch(`/api/deals/${activeDeal.id}/assays`, {
+      method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify({
+        form6_lot_ref: $("ay-f6").value.trim() || "F6-01",
+        metal: $("ay-metal").value,
+        gross_lot_kg: parseFloat($("ay-kg").value) || 0,
+        provisional_inr: parseFloat($("ay-prov").value) || 0,
+        final_assay_inr: parseFloat($("ay-final").value) || 0,
+        tc_rc_fee_inr: parseFloat($("ay-tcrc").value) || 0,
+        payout_date: $("ay-pay").value,
+        assay_settled_date: $("ay-set").value,
+        epr_sold_date: $("ay-epr").value,
+      }),
+    });
+    const j = await r.json().catch(() => ({}));
+    $("ay-msg").textContent = r.ok ? `Saved ${j.form6_lot_ref}.` : (j.detail || "Failed.");
+    loadAssays();
   });
 
   /* ---------- Settings Drawer: EPR + XLSX ---------- */

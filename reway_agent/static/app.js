@@ -56,7 +56,16 @@ function el(tag, props = {}, ...kids) {
   return e;
 }
 
-function step(_n) {}
+function step(n) {
+  const bar = $("qq-steps");
+  if (!bar) return;
+  const active = n >= 4 ? 4 : (n >= 2 ? (n >= 3 ? 3 : 2) : 1);
+  bar.querySelectorAll(".step-pill").forEach(p => {
+    const s = Number(p.getAttribute("data-step") || 0);
+    p.classList.toggle("done", s < active);
+    p.classList.toggle("on", s === active || (active === 4 && s === 3));
+  });
+}
 
 function setDirty(flag) {
   isDirty = flag;
@@ -258,8 +267,15 @@ function addRow(it = { category: Object.keys(cats)[0] || "laptop", count: 1, con
   const offer = el("td");
   if (ln) {
     const rMeta = ROUTE[ln.route] || { label: ln.route, cls: "" };
+    const mk = ln.market || {};
+    const confLvl = (ln.basis === "market" && !mk.generic && (mk.n || 0) >= 3) ? 3 : ((ln.basis === "market" && mk.usable) ? 2 : 1);
+    const confLabel = confLvl === 3 ? "High confidence: exact model market listings" : (confLvl === 2 ? "Medium confidence: category market listings" : "Floor / estimate: add model or working status");
+    const confMeter = el("span", { className: "sig-meter " + (confLvl === 3 ? "s3" : (confLvl === 2 ? "s2" : "s1")), title: confLabel }, el("i"), el("i"), el("i"));
     offer.append(
-      el("div", { className: "num", textContent: range(ln.value_low_usd, ln.value_high_usd), style: "font-weight:700;font-size:14.5px;" }),
+      el("div", { style: "display:flex;align-items:center;gap:6px;" },
+        el("span", { className: "num", textContent: range(ln.value_low_usd, ln.value_high_usd), style: "font-weight:700;font-size:14px;" }),
+        confMeter
+      ),
       el("div", { style: "margin-top:3px;display:flex;gap:5px;flex-wrap:wrap;align-items:center;" },
         el("span", { className: "tag " + (ln.hazard ? "hz" : rMeta.cls), textContent: rMeta.label })
       ),
@@ -270,7 +286,6 @@ function addRow(it = { category: Object.keys(cats)[0] || "laptop", count: 1, con
     } else if (ln.value_low_usd === 0 && ln.condition === "unknown") {
       offer.append(el("div", { style: "margin-top:4px" }, el("span", { className: "tag slate", textContent: "Confirm working status to narrow" })));
     }
-    const mk = ln.market || {};
     if (mk.n) {
       const inr = v => "₹" + Math.round(v).toLocaleString("en-IN");
       const det = el("details", { className: "market-details" });
@@ -370,7 +385,7 @@ function renderTicket(q, units) {
     ["Quote ref", q.id],
     ["Estimated payout", range(q.total_low_usd, q.total_high_usd)],
     ["Total equipment", `${plural(units, "unit")} (${kg(q.total_mass_kg)})`],
-    ["Data wipe", `${plural(q.data_bearing_units, "unit")} (NIST SP 800-88)`],
+    ["Data wipe", `${plural(q.data_bearing_units, "unit")} (NIST 800-88 Rev.2)`],
     ["Drop HQ", "Rajender Nagar, New Delhi"]
   ];
   if (logisticsData) {
@@ -425,7 +440,7 @@ function show(q) {
     kpiCard(co2.low === co2.high ? kg(co2.low) : `${kg(co2.low)} – ${kg(co2.high)}`, "CO2e Avoided", "Range from sourced factors", "ESG"),
     kpiCard(kg(q.total_mass_kg), "Landfill Diverted", `${units} units across ${q.lines.length} lines`),
     kpiCard(units ? Math.round(100 * reused / units) + "%" : "0%", "Second-Life Reuse", `${reused} of ${units} units resold`),
-    kpiCard(String(q.data_bearing_units), "Data Wipe Units", "NIST SP 800-88 Rev.1 per serial"),
+    kpiCard(String(q.data_bearing_units), "Data Wipe Units", "NIST SP 800-88 Rev.2 / IEEE 2883"),
     kpiCard(String(haz), "Hazardous Units", (q.hazard_flags || []).join(", ") || "None flagged"),
     kpiCard(obs.length ? `${obs.length} rules` : "n/a", "India Compliance", obs.length ? `${q.compliance.verified_count || 0} verified • ${obs.length - (q.compliance.verified_count || 0)} confirm` : "E-Waste Rules 2022")
   );
@@ -477,6 +492,23 @@ function renderImpact(q, co2) {
   );
   const bars = $("co2bars");
   bars.replaceChildren();
+  const totalHi = PARTS.reduce((acc, [k]) => acc + ((parts[k] || [0, 0])[1] || 0), 0);
+  if (totalHi > 0) {
+    bars.append(
+      el("div", { className: "seg-bar", style: "height:10px;margin-bottom:4px;" },
+        ...PARTS.map(([k, label, color]) => {
+          const p = (parts[k] || [0, 0])[1] || 0;
+          return p > 0 ? el("i", { style: `width:${(100 * p) / totalHi}%;background:${color};`, title: `${label}: ${Math.round((100 * p) / totalHi)}%` }) : "";
+        })
+      ),
+      el("div", { className: "seg-legend", style: "margin-bottom:6px;" },
+        ...PARTS.map(([k, label, color]) => {
+          const p = (parts[k] || [0, 0])[1] || 0;
+          return p > 0 ? el("span", {}, el("i", { style: `background:${color};` }), `${Math.round((100 * p) / totalHi)}% ${label.split(" ")[0]}`) : "";
+        })
+      )
+    );
+  }
   PARTS.forEach(([k, label, color]) => {
     const p = parts[k] || [0, 0];
     if (p[1] <= 0) return;

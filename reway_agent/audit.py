@@ -21,7 +21,44 @@ _WIPE_ALIASES = {
     "tool": ("tool", "software", "vendor", "product"),
     "timestamp": ("timestamp", "date", "completed", "erased at", "finished", "end time"),
     "report_ref": ("report id", "report ref", "certificate id", "job id", "uuid", "log id"),
+    "verified_by": ("verified by", "verifier", "technician", "operator"),
+    "validated_by": ("validated by", "validator", "qa by", "reviewer", "supervisor"),
+    "key_escrow_purged": ("key escrow purged", "escrow purged", "key purged", "bitlocker purged"),
 }
+
+
+def _ensure_column(c, table: str, col: str, ddl: str) -> None:
+    cols = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
+    if col not in cols:
+        c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+
+
+def inspect_photo_exif(image_bytes: bytes) -> dict:
+    """Basic EXIF & timestamp-tamper check for weighbridge / evidence photos (July–Oct 2026 CPCB audit focus)."""
+    sha = hashlib.sha256(image_bytes).hexdigest()
+    try:
+        from PIL import Image
+        im = Image.open(io.BytesIO(image_bytes))
+        exif = im.getexif() or {}
+        if not exif:
+            return {"status": "missing_exif", "sha256": sha, "captured_at": "", "camera": "", "has_gps": False,
+                    "note": "No EXIF metadata found (common on screenshots/WhatsApp forwards — keep original camera file for CPCB audit)."}
+        captured = str(exif.get(36867) or exif.get(306) or "").strip()
+        camera = " ".join(str(x).strip() for x in (exif.get(271), exif.get(272)) if x).strip()
+        has_gps = 34853 in exif
+        status = "ok" if captured else "missing_timestamp"
+        note = f"Captured {captured}" + (f" · {camera}" if camera else "") + (" · GPS present" if has_gps else " · No GPS tag")
+        if captured and len(captured) >= 13:
+            try:
+                hr = int(captured[11:13])
+                if hr >= 19 or hr < 5:
+                    status = "after_hours_check"
+                    note += " (after-hours timestamp — verify against daylight/sunset)"
+            except ValueError:
+                pass
+        return {"status": status, "sha256": sha, "captured_at": captured, "camera": camera, "has_gps": has_gps, "note": note}
+    except Exception:
+        return {"status": "unreadable", "sha256": sha, "captured_at": "", "camera": "", "has_gps": False, "note": "Could not inspect image metadata."}
 
 
 def init_tables() -> None:
@@ -65,6 +102,32 @@ def init_tables() -> None:
                 created_at TEXT NOT NULL
             )
         """)
+        _ensure_column(c, "assets", "verified_by", "TEXT DEFAULT ''")
+        _ensure_column(c, "assets", "validated_by", "TEXT DEFAULT ''")
+        _ensure_column(c, "assets", "key_escrow_purged", "INTEGER DEFAULT 0")
+        _ensure_column(c, "assets", "mdm_status", "TEXT DEFAULT 'clear'")
+        _ensure_column(c, "weighbridge_slips", "gst_einvoice_irn", "TEXT DEFAULT ''")
+        _ensure_column(c, "weighbridge_slips", "electricity_kwh", "REAL DEFAULT 0.0")
+        _ensure_column(c, "weighbridge_slips", "photo_exif_status", "TEXT DEFAULT ''")
+        _ensure_column(c, "weighbridge_slips", "photo_sha256", "TEXT DEFAULT ''")
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS epr_transfers (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                deal_id TEXT NOT NULL,
+                transfer_ref TEXT NOT NULL,
+                buyer_gstin TEXT DEFAULT '',
+                schedule_code TEXT NOT NULL,
+                weight_kg REAL NOT NULL,
+                gst_einvoice_irn TEXT DEFAULT '',
+                seller_otp_ok INTEGER DEFAULT 0,
+                buyer_pubkey_ok INTEGER DEFAULT 0,
+                cto_valid_on_date INTEGER DEFAULT 0,
+                locked_immutable INTEGER DEFAULT 0,
+                expires_at TEXT DEFAULT '',
+                status TEXT DEFAULT 'draft',
+                created_at TEXT NOT NULL
+            )
+        """)
         c.execute("""
             CREATE TABLE IF NOT EXISTS audit_events (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -74,6 +137,32 @@ def init_tables() -> None:
                 payload_json TEXT NOT NULL,
                 prev_hash TEXT NOT NULL,
                 event_hash TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+        _ensure_column(c, "assets", "verified_by", "TEXT DEFAULT ''")
+        _ensure_column(c, "assets", "validated_by", "TEXT DEFAULT ''")
+        _ensure_column(c, "assets", "key_escrow_purged", "INTEGER DEFAULT 0")
+        _ensure_column(c, "assets", "mdm_status", "TEXT DEFAULT 'clear'")
+        _ensure_column(c, "weighbridge_slips", "gst_einvoice_irn", "TEXT DEFAULT ''")
+        _ensure_column(c, "weighbridge_slips", "electricity_kwh", "REAL DEFAULT 0.0")
+        _ensure_column(c, "weighbridge_slips", "photo_exif_status", "TEXT DEFAULT ''")
+        _ensure_column(c, "weighbridge_slips", "photo_sha256", "TEXT DEFAULT ''")
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS epr_transfers (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                deal_id TEXT NOT NULL,
+                transfer_ref TEXT NOT NULL,
+                buyer_gstin TEXT DEFAULT '',
+                schedule_code TEXT NOT NULL,
+                weight_kg REAL NOT NULL,
+                gst_einvoice_irn TEXT DEFAULT '',
+                seller_otp_ok INTEGER DEFAULT 0,
+                buyer_pubkey_ok INTEGER DEFAULT 0,
+                cto_valid_on_date INTEGER DEFAULT 0,
+                locked_immutable INTEGER DEFAULT 0,
+                expires_at TEXT DEFAULT '',
+                status TEXT DEFAULT 'draft',
                 created_at TEXT NOT NULL
             )
         """)
@@ -153,6 +242,10 @@ def upsert_asset(
     intake_weight_kg: float | None = None,
     notes: str = "",
     actor: str = "staff",
+    verified_by: str = "",
+    validated_by: str = "",
+    key_escrow_purged: bool = False,
+    mdm_status: str = "clear",
 ) -> dict:
     init_tables()
     serial_no = serial_no.strip()[:80]
@@ -168,20 +261,24 @@ def upsert_asset(
             c.execute(
                 """UPDATE assets SET status=?, asset_tag=COALESCE(NULLIF(?,''),asset_tag),
                    drive_serial=COALESCE(NULLIF(?,''),drive_serial), intake_weight_kg=COALESCE(?,intake_weight_kg),
-                   notes=COALESCE(NULLIF(?,''),notes) WHERE id=?""",
-                (status, asset_tag, drive_serial, intake_weight_kg, notes, existing["id"]),
+                   notes=COALESCE(NULLIF(?,''),notes),
+                   verified_by=COALESCE(NULLIF(?,''),verified_by),
+                   validated_by=COALESCE(NULLIF(?,''),validated_by),
+                   key_escrow_purged=MAX(key_escrow_purged, ?),
+                   mdm_status=COALESCE(NULLIF(?,''),mdm_status) WHERE id=?""",
+                (status, asset_tag, drive_serial, intake_weight_kg, notes, verified_by[:80], validated_by[:80], int(bool(key_escrow_purged)), mdm_status[:30], existing["id"]),
             )
             row = dict(c.execute("SELECT * FROM assets WHERE id=?", (existing["id"],)).fetchone())
             ev = "asset_updated"
         else:
             cur = c.execute(
-                """INSERT INTO assets (deal_id, serial_no, asset_tag, drive_serial, category, model, site, status, intake_weight_kg, notes)
-                   VALUES (?,?,?,?,?,?,?,?,?,?)""",
-                (deal_id, serial_no, asset_tag[:80], drive_serial[:80], category, model[:120], site[:120], "extra" if status == "picked_up" else status, intake_weight_kg, notes[:200]),
+                """INSERT INTO assets (deal_id, serial_no, asset_tag, drive_serial, category, model, site, status, intake_weight_kg, notes, verified_by, validated_by, key_escrow_purged, mdm_status)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (deal_id, serial_no, asset_tag[:80], drive_serial[:80], category, model[:120], site[:120], "extra" if status == "picked_up" else status, intake_weight_kg, notes[:200], verified_by[:80], validated_by[:80], int(bool(key_escrow_purged)), mdm_status[:30]),
             )
             row = dict(c.execute("SELECT * FROM assets WHERE id=?", (cur.lastrowid,)).fetchone())
             ev = "asset_added_extra"
-    record_event(deal_id, actor, ev, {"serial_no": serial_no, "status": row["status"]})
+    record_event(deal_id, actor, ev, {"serial_no": serial_no, "status": row["status"], "key_escrow_purged": bool(row.get("key_escrow_purged"))})
     return row
 
 
@@ -247,10 +344,14 @@ def ingest_wipe_log(deal_id: str, filename: str, data: bytes, default_tool: str 
             tag = cell(r, "asset_tag")
             status_raw = cell(r, "status").lower() or "erased"
             ok = any(w in status_raw for w in ("pass", "success", "eras", "wiped", "purg", "clear", "complete", "destroy", "ok", "verified"))
-            method = cell(r, "method") or "NIST SP 800-88 Rev.1 Purge"
+            method = cell(r, "method") or "NIST SP 800-88 Rev.2 Purge (IEEE 2883)"
             tool = cell(r, "tool") or default_tool
             ts = cell(r, "timestamp") or _now()
             ref = cell(r, "report_ref") or f"{filename}:{file_hash[:8]}"
+            ver_by = cell(r, "verified_by")
+            val_by = cell(r, "validated_by")
+            kp_raw = cell(r, "key_escrow_purged").lower()
+            kp = 1 if kp_raw in ("1", "true", "yes", "y", "purged") else 0
 
             target = None
             for col, val in (("drive_serial", dsn), ("serial_no", sn), ("asset_tag", tag)):
@@ -265,8 +366,9 @@ def ingest_wipe_log(deal_id: str, filename: str, data: bytes, default_tool: str 
                 new_status = "shredded" if "destroy" in status_raw or "shred" in method.lower() else "wiped"
                 c.execute(
                     """UPDATE assets SET status=?, wipe_status='verified', wipe_method=?, wipe_tool=?,
-                       wipe_timestamp=?, wipe_report_ref=? WHERE id=?""",
-                    (new_status, method[:120], tool[:80], ts[:60], ref[:120], target["id"]),
+                       wipe_timestamp=?, wipe_report_ref=?, verified_by=COALESCE(NULLIF(?,''),verified_by),
+                       validated_by=COALESCE(NULLIF(?,''),validated_by), key_escrow_purged=MAX(key_escrow_purged, ?) WHERE id=?""",
+                    (new_status, method[:120], tool[:80], ts[:60], ref[:120], ver_by[:80], val_by[:80], kp, target["id"]),
                 )
                 matched += 1
             else:
@@ -296,26 +398,47 @@ def parse_weighbridge_text(text: str) -> dict:
     return {"slip_no": slip.group(1) if slip else "", "gross_kg": gross or 0.0, "tare_kg": tare or 0.0, "net_kg": net or 0.0}
 
 
-def add_weighbridge_slip(deal_id: str, site: str, slip_no: str, gross_kg: float, tare_kg: float, net_kg: float, ocr_raw: str = "", verified_by: str = "staff") -> dict:
+def add_weighbridge_slip(
+    deal_id: str,
+    site: str,
+    slip_no: str,
+    gross_kg: float,
+    tare_kg: float,
+    net_kg: float,
+    ocr_raw: str = "",
+    verified_by: str = "staff",
+    gst_einvoice_irn: str = "",
+    electricity_kwh: float = 0.0,
+    photo_exif_status: str = "",
+    photo_sha256: str = "",
+) -> dict:
     init_tables()
     if net_kg <= 0 and gross_kg > tare_kg:
         net_kg = round(gross_kg - tare_kg, 2)
     if net_kg <= 0:
         raise ValueError("Net weight (kg) must be positive.")
     now = _now()
+    irn = (gst_einvoice_irn or "").strip()[:80]
+    kwh = max(0.0, float(electricity_kwh or 0.0))
     with store._conn() as c:
         cur = c.execute(
-            """INSERT INTO weighbridge_slips (deal_id, site, slip_no, gross_kg, tare_kg, net_kg, ocr_raw, verified_by, created_at)
-               VALUES (?,?,?,?,?,?,?,?,?)""",
-            (deal_id, site[:120], slip_no[:60], float(gross_kg or 0.0), float(tare_kg or 0.0), float(net_kg), ocr_raw[:500], verified_by[:80], now),
+            """INSERT INTO weighbridge_slips (
+                deal_id, site, slip_no, gross_kg, tare_kg, net_kg, ocr_raw, verified_by,
+                gst_einvoice_irn, electricity_kwh, photo_exif_status, photo_sha256, created_at
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (deal_id, site[:120], slip_no[:60], float(gross_kg or 0.0), float(tare_kg or 0.0), float(net_kg),
+             ocr_raw[:500], verified_by[:80], irn, kwh, photo_exif_status[:40], photo_sha256[:64], now),
         )
         row = dict(c.execute("SELECT * FROM weighbridge_slips WHERE id=?", (cur.lastrowid,)).fetchone())
-    record_event(deal_id, verified_by, "weighbridge_recorded", {"slip_no": slip_no, "site": site, "net_kg": net_kg})
+    record_event(deal_id, verified_by, "weighbridge_recorded", {
+        "slip_no": slip_no, "site": site, "net_kg": net_kg,
+        "einvoice_linked": bool(irn), "electricity_kwh": kwh, "photo_sha256": photo_sha256[:16],
+    })
     return row
 
 
 def reconciliation(deal_id: str) -> dict:
-    """Compute DPDP serial reconciliation, weighbridge variance, and hash-chain integrity."""
+    """Compute DPDP/NIST Rev.2 serial reconciliation, weighbridge 5%/10% variance, GST e-invoice gate, and hash-chain integrity."""
     from .deal_engine import get_deal
     deal = get_deal(deal_id)
     if not deal:
@@ -329,10 +452,16 @@ def reconciliation(deal_id: str) -> dict:
     pending_wipe = [a for a in data_assets if a["status"] not in ("wiped", "shredded")]
     missing = [a for a in assets if a["status"] == "missing"]
     extra = [a for a in assets if a["status"] == "extra"]
+    rev2_signed = [a for a in sanitized if a.get("verified_by") and a.get("validated_by")]
+    key_escrow_pending = [a for a in data_assets if a.get("status") == "wiped" and not a.get("key_escrow_purged")]
     wb_net = round(sum(float(s["net_kg"]) for s in slips), 2)
+    einvoice_linked = sum(1 for s in slips if (s.get("gst_einvoice_irn") or "").strip())
+    kwh_total = round(sum(float(s.get("electricity_kwh") or 0.0) for s in slips), 1)
+    kwh_per_mt = round(kwh_total / (wb_net / 1000.0), 1) if (wb_net > 0 and kwh_total > 0) else None
     expected_kg = float(deal["total_mass_kg"])
     var_pct = round(100.0 * (wb_net - expected_kg) / expected_kg, 2) if (slips and expected_kg > 0) else None
     chain = verify_chain(deal_id)
+    created_yr = int((deal.get("created_at") or "2026")[:4])
 
     return {
         "deal_id": deal_id,
@@ -348,26 +477,125 @@ def reconciliation(deal_id: str) -> dict:
         "weighbridge_net_kg": wb_net,
         "slip_count": len(slips),
         "weight_variance_pct": var_pct,
+        "weight_audit_flag": bool(var_pct is not None and abs(var_pct) > 5.0),
         "weight_flag": bool(var_pct is not None and abs(var_pct) > 10.0),
+        "einvoice_linked_count": einvoice_linked,
+        "einvoice_ready": bool(slips and einvoice_linked == len(slips)),
+        "kwh_total": kwh_total,
+        "kwh_per_mt": kwh_per_mt,
+        "rev2_signed_count": len(rev2_signed),
+        "key_escrow_pending_count": len(key_escrow_pending),
+        "retention_until": f"{created_yr + 5}-12-31",
         "dpdp_ready": bool(data_assets and len(pending_wipe) == 0),
         "chain": chain,
     }
 
 
 def build_sample_wipe_csv(deal_id: str) -> bytes:
-    """Synthetic Blancco-style wipe log covering all but 2 data-bearing assets (demonstrates pending-serial detection)."""
+    """Synthetic NIST SP 800-88 Rev.2 / IEEE 2883 wipe log leaving 2 drives pending."""
     cats = devices()["categories"]
     assets = [a for a in list_assets(deal_id) if cats.get(a["category"], {}).get("data_bearing")]
-    # Leave last 2 data-bearing assets out so the audit safeguard visibly flags them.
     target = assets[:-2] if len(assets) > 2 else assets
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["Serial Number", "Drive Serial", "Asset Tag", "Erasure Status", "Erasure Method", "Tool", "Completed", "Report ID"])
+    w.writerow(["Serial Number", "Drive Serial", "Asset Tag", "Erasure Status", "Erasure Method", "Tool", "Completed", "Report ID", "Verified By", "Validated By", "Key Escrow Purged"])
     now = _now()
     for i, a in enumerate(target, start=1):
         w.writerow([
             a["serial_no"], a["drive_serial"], a["asset_tag"],
-            "Erased - Verified", "NIST SP 800-88 Rev.1 Purge",
+            "Erased - Verified", "NIST SP 800-88 Rev.2 Purge (IEEE 2883)",
             "Blancco Drive Eraser 7.x (sample)", now, f"BLC-{deal_id[:4].upper()}-{i:04d}",
+            "Ops Tech A", "QA Lead B", "yes",
         ])
+    return buf.getvalue().encode("utf-8")
+
+
+def list_epr_transfers(deal_id: str) -> list[dict]:
+    init_tables()
+    with store._conn() as c:
+        rows = c.execute("SELECT * FROM epr_transfers WHERE deal_id=? ORDER BY id DESC", (deal_id,)).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        for k in ("seller_otp_ok", "buyer_pubkey_ok", "cto_valid_on_date", "locked_immutable"):
+            d[k] = bool(d[k])
+        out.append(d)
+    return out
+
+
+def add_epr_transfer(
+    deal_id: str,
+    transfer_ref: str,
+    schedule_code: str,
+    weight_kg: float,
+    buyer_gstin: str = "",
+    gst_einvoice_irn: str = "",
+    seller_otp_ok: bool = False,
+    buyer_pubkey_ok: bool = False,
+    cto_valid_on_date: bool = False,
+    status: str = "draft",
+    actor: str = "staff",
+) -> dict:
+    """Two-sided OTP + public-key EPR portal transfer gate (blocks final lock without Jul 2026 GST e-invoice IRN)."""
+    init_tables()
+    if weight_kg <= 0:
+        raise ValueError("weight_kg must be positive.")
+    st = status.strip().lower()
+    if st not in ("draft", "locked_ready", "transferred"):
+        raise ValueError("status must be draft, locked_ready, or transferred.")
+    irn = (gst_einvoice_irn or "").strip()[:80]
+    if st in ("locked_ready", "transferred"):
+        missing = []
+        if not irn:
+            missing.append("GST e-invoice IRN (mandatory since 7 Jul 2026)")
+        if not cto_valid_on_date:
+            missing.append("transaction-date CTO/CPCB authorization check")
+        if not (seller_otp_ok and buyer_pubkey_ok):
+            missing.append("both seller OTP and buyer public-key acknowledgements")
+        if missing:
+            raise ValueError("Cannot lock/transfer EPR credit — missing: " + "; ".join(missing) + ".")
+    now = _now()
+    fy_end_yr = int(now[:4]) + (3 if int(now[5:7]) >= 4 else 2)
+    expires = f"{fy_end_yr}-03-31"
+    locked = 1 if st in ("locked_ready", "transferred") else 0
+    with store._conn() as c:
+        cur = c.execute(
+            """INSERT INTO epr_transfers (
+                deal_id, transfer_ref, buyer_gstin, schedule_code, weight_kg, gst_einvoice_irn,
+                seller_otp_ok, buyer_pubkey_ok, cto_valid_on_date, locked_immutable, expires_at, status, created_at
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (deal_id, (transfer_ref or "EPR-TR-01")[:60], (buyer_gstin or "")[:20], (schedule_code or "ITEW_CORE")[:20],
+             float(weight_kg), irn, int(bool(seller_otp_ok)), int(bool(buyer_pubkey_ok)), int(bool(cto_valid_on_date)),
+             locked, expires, st, now),
+        )
+        row = dict(c.execute("SELECT * FROM epr_transfers WHERE id=?", (cur.lastrowid,)).fetchone())
+    for k in ("seller_otp_ok", "buyer_pubkey_ok", "cto_valid_on_date", "locked_immutable"):
+        row[k] = bool(row[k])
+    record_event(deal_id, actor, "epr_transfer_recorded", {"transfer_ref": row["transfer_ref"], "schedule": row["schedule_code"], "status": st, "einvoice_linked": bool(irn)})
+    return row
+
+
+def build_audit_sample_csv(deal_id: str) -> bytes:
+    """CPCB 20% invoice/asset audit sample package (5-yr retention, kWh/MT, IRN gate, hash chain)."""
+    import math
+    rec = reconciliation(deal_id)
+    assets = list_assets(deal_id)
+    sample_n = max(1, math.ceil(len(assets) * 0.20)) if assets else 0
+    sampled = assets[:sample_n]
+    slips = list_slips(deal_id)
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["AUDIT_META", "Deal Ref", rec["ref_code"], "Retention Until", rec["retention_until"], "Weight Variance %", rec["weight_variance_pct"], ">5% Escalation", rec["weight_audit_flag"], "kWh/MT", rec["kwh_per_mt"], "IRN Ready", rec["einvoice_ready"], "Chain Valid", rec["chain"]["valid"]])
+    w.writerow([])
+    w.writerow(["Sampled Serial", "Drive Serial", "Category", "Site", "Status", "Wipe Method", "Verified By", "Validated By", "Key Escrow Purged", "Report Ref"])
+    for a in sampled:
+        w.writerow([
+            a["serial_no"], a["drive_serial"], a["category"], a["site"], a["status"],
+            a["wipe_method"], a.get("verified_by", ""), a.get("validated_by", ""),
+            "yes" if a.get("key_escrow_purged") else "no", a["wipe_report_ref"],
+        ])
+    w.writerow([])
+    w.writerow(["Slip No", "Site", "Net kg", "GST e-Invoice IRN Linked", "Electricity kWh", "Photo EXIF Status"])
+    for s in slips:
+        w.writerow([s["slip_no"], s["site"], s["net_kg"], "yes" if s.get("gst_einvoice_irn") else "NO", s.get("electricity_kwh", 0), s.get("photo_exif_status", "")])
     return buf.getvalue().encode("utf-8")

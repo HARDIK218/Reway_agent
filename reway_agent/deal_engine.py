@@ -13,17 +13,141 @@ explicit allowlist before exporting Excel/PDF proposals.
 """
 import json
 import re
+import time
 import uuid
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
 from . import epr, fx, logistics, ratecard, store
-from .catalog import devices, prices
+from .catalog import KG_CATEGORIES, devices, prices
 from .engine import AGE_FACTOR, _hazard_applies
 from .schemas import ModelSpecs
 
 WIPE_RATES_INR = {"offsite": 125.0, "onsite": 350.0, "shred": 200.0, "none": 0.0}
 TIER_MARGINS = {"aggressive": 0.10, "target": 0.22, "safe": 0.32}
+VALID_BID_MODES = set(TIER_MARGINS)
+VALID_EPR_MODES = {"floor", "active", "market", "ceiling"}
+VALID_WIPE_MODES = set(WIPE_RATES_INR)
+VALID_CONDITIONS = {"working", "damaged", "unknown"}
+VALID_AGE_BANDS = {"unknown", "lt3", "3to6", "gt6"}
+VALID_SELLER_TYPES = {"registered", "unregistered"}
+VALID_HSN_SCOPES = {"8549", "72_81"}
+VALID_MDM_STATUSES = {"clear", "enrolled_abm", "android_ent", "autopilot", "bitlocker_escrow"}
+VALID_SERVER_MODES = {"whole", "partout"}
+SERVER_PARTOUT_UPLIFT = 1.28  # Late-2026 +30% DRAM/component remarketing uplift benchmark (editable)
+_AGE_REQUIRED_CATS = {"laptop", "desktop_pc", "smartphone", "tablet", "server", "split_ac", "window_ac", "refrigerator"}
+_PERSISTED_FLAGS = {"bundle_split", "bundle_needs_split", "bios_lock_risk", "no_storage_note"}
+_WARN_UNREC = "Some rows had unrecognized item descriptions and need category review."
+_WARN_BIOS = "BIOS / MDM / Activation lock mentioned on some devices — resale yield may drop sharply."
+
+VARIANT_ONLY_RE = re.compile(
+    r"^(?:\d+(?:\.\d+)?\s*(?:ton|t|ah|inch|in|kg|va|kva|l|ltr)|front\s*load|top\s*load|semi\s*auto(?:matic)?|"
+    r"single\s*door|double\s*door|iron(?:\s*body)?|plastic(?:\s*body)?|battery\s*only|without\s*battery|"
+    r"all.?in.?one|aio|crt\s*tv|tv|scanner|fax|mouse|laptop\s*charger|led|lcd)$",
+    re.I,
+)
+_NOISE_SPEC_RE = re.compile(
+    r"\b(?:i[3579][-\s]?\d{1,2}(?:th|st|nd|rd)?\s*(?:gen|g)?|ryzen\s*[3579]|\d{1,3}\s*gb(?:\s*(?:ram|ssd|hdd|ddr[345]))?|"
+    r"\d\s*tb(?:\s*(?:ssd|hdd))?|\d{3,4}\s*(?:ssd|hdd)|fhd|hd|ips|oled|touch(?:screen)?|rack\s*server|"
+    r"\d{2}(?:\.\d)?\s*(?:inch|in|\")|1(?:\.5)?\s*t(?:on)?|2(?:\.0)?\s*t(?:on)?|\d+\s*ah|"
+    r"split\s*ac|window\s*ac|grade\s*[abcd]|working|damaged|dead|broken|refurb(?:ished)?)\b",
+    re.I,
+)
+_SHORT_MODEL_RE = [
+    (re.compile(r"\blat\s+(\d{4})\b", re.I), r"Latitude \1"),
+    (re.compile(r"\bopti\s+(\d{4})\b", re.I), r"OptiPlex \1"),
+    (re.compile(r"\btp\s+(t\d{2,3}|x1\w*)\b", re.I), r"ThinkPad \1"),
+    (re.compile(r"\beb\s+(\d{3}\s*g\d)\b", re.I), r"EliteBook \1"),
+]
+
+
+def is_variant_only_model(text: str) -> bool:
+    t = " ".join((text or "").strip().split())
+    return bool(t and VARIANT_ONLY_RE.match(t))
+
+
+def clean_lookup_query(model: str) -> str:
+    """Strip spec/condition clutter so live Indian market queries match listings cleanly."""
+    q = " ".join((model or "").strip().split())
+    for pat, repl in _SHORT_MODEL_RE:
+        q = pat.sub(repl, q)
+    q = _NOISE_SPEC_RE.sub(" ", q)
+    q = re.sub(r"[-/,|()]+", " ", q)
+    q = re.sub(r"\s+", " ", q).strip()
+    if is_variant_only_model(q) or len(q) < 3:
+        return ""
+    return q[:64]
+
+
+def _recompute_line_flags(line: dict, extra_flags: list[str] | None = None) -> list[str]:
+    kept = set(line.get("risk_flags") or []) & _PERSISTED_FLAGS
+    cat = line.get("category", "")
+    model = str(line.get("model") or "").strip()
+    cond = line.get("condition", "unknown")
+    age = line.get("age_band", "unknown")
+    if cat == "review_required":
+        kept.add("unrecognized_category")
+    elif cat in KG_CATEGORIES:
+        kept.add("weight_based_scrap")
+    if not model:
+        kept.add("missing_model")
+    if cond == "unknown" and cat != "review_required":
+        kept.add("missing_condition")
+    if age == "unknown" and cat in _AGE_REQUIRED_CATS:
+        kept.add("missing_age")
+    for f in (extra_flags or []):
+        kept.add(f)
+    return sorted(kept)
+
+
+def _recompute_deal_warnings(existing_warnings: list[str], lines: list[dict]) -> list[str]:
+    out = [w for w in (existing_warnings or []) if w not in (_WARN_UNREC, _WARN_BIOS)]
+    if any(l["category"] == "review_required" or "unrecognized_category" in (l.get("risk_flags") or []) for l in lines):
+        out.append(_WARN_UNREC)
+    if any("bios_lock_risk" in (l.get("risk_flags") or []) for l in lines):
+        out.append(_WARN_BIOS)
+    return out
+
+
+def compute_gst_summary(bid_inr: float, seller_type: str = "registered", hsn_scope: str = "8549", gst_pct: float = 18.0) -> dict:
+    """India GST rules effective 1 Nov 2026 (04/2026-CT(R), 06/2026-CT, 07/2026-CT) & 1 Jan 2027 (04/2026-CT).
+
+    - Unregistered seller (HSN 8549 e-waste / Ch. 72-81 metal scrap): buyer pays 18% cash-ledger RCM,
+      issues self-invoice (Sec. 31(3)(f)) + payment voucher (Sec. 31(3)(g)), and inward RCM e-invoice from 1 Jan 2027 (>₹5 Cr).
+    - Registered seller (>₹2.5L excl. GST): buyer deducts 2% GST TDS (GSTR-7).
+    """
+    st = seller_type if seller_type in VALID_SELLER_TYPES else "registered"
+    hs = hsn_scope if hsn_scope in VALID_HSN_SCOPES else "8549"
+    taxable = max(0.0, float(bid_inr or 0.0))
+    rcm_cash = round(taxable * gst_pct / 100.0, 2) if st == "unregistered" else 0.0
+    gst_tds = round(taxable * 0.02, 2) if (st == "registered" and taxable > 250000.0) else 0.0
+    wc_30d = round(rcm_cash * 0.12 * (30.0 / 365.0), 2) if rcm_cash > 0 else 0.0
+    return {
+        "seller_type": st,
+        "hsn_scope": hs,
+        "hsn_label": "HSN 8549 (E-Waste)" if hs == "8549" else "Ch. 72–81 (Metal Scrap)",
+        "gst_pct": gst_pct,
+        "rcm_cash_inr": rcm_cash,
+        "gst_tds_inr": gst_tds,
+        "net_cash_to_seller_inr": round(taxable - gst_tds, 2) if st == "registered" else round(taxable, 2),
+        "total_cash_outlay_inr": round(taxable + rcm_cash, 2),
+        "rcm_einvoice_required": st == "unregistered",
+        "self_invoice_required": st == "unregistered",
+        "gstr7_required": gst_tds > 0,
+        "wc_carry_30d_inr": wc_30d,
+        "note": (
+            "1 Nov 2026 RCM: 18% cash outflow + self-invoice; inward RCM e-invoice mandatory from 1 Jan 2027 (>₹5 Cr turnover)."
+            if st == "unregistered"
+            else ("2% GST TDS applies on registered contracts >₹2.5L excl. GST (monthly GSTR-7)." if gst_tds > 0 else "Standard forward-charge registered supply (below ₹2.5L TDS threshold).")
+        ),
+    }
+
+
+def _ensure_column(c, table: str, col: str, ddl: str) -> None:
+    cols = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
+    if col not in cols:
+        c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
 
 
 def init_tables() -> None:
@@ -98,9 +222,20 @@ def init_tables() -> None:
                 risk_flags_json TEXT DEFAULT '[]',
                 market_json TEXT DEFAULT '{}',
                 raw_json TEXT DEFAULT '{}',
+                mdm_status TEXT DEFAULT 'clear',
+                mdm_days_locked INTEGER DEFAULT 0,
                 FOREIGN KEY(deal_id) REFERENCES deals(id) ON DELETE CASCADE
             )
         """)
+        _ensure_column(c, "deals", "seller_type", "TEXT DEFAULT 'registered'")
+        _ensure_column(c, "deals", "hsn_scope", "TEXT DEFAULT '8549'")
+        _ensure_column(c, "deals", "rcm_cash_inr", "REAL DEFAULT 0.0")
+        _ensure_column(c, "deals", "gst_tds_inr", "REAL DEFAULT 0.0")
+        _ensure_column(c, "deals", "rcm_einvoice_required", "INTEGER DEFAULT 0")
+        _ensure_column(c, "deals", "server_mode", "TEXT DEFAULT 'whole'")
+        _ensure_column(c, "deal_lines", "mdm_status", "TEXT DEFAULT 'clear'")
+        _ensure_column(c, "deal_lines", "mdm_days_locked", "INTEGER DEFAULT 0")
+        _ensure_column(c, "deal_lines", "pkg_weight_pct", "REAL DEFAULT 0.0")
 
 
 def _now() -> str:
@@ -111,44 +246,159 @@ _BRAND_TOKENS = {"dell", "hp", "lenovo", "apple", "samsung", "google", "cisco", 
 _PARTIAL_LOCK_RE = re.compile(r"\b(\d{1,4})\s*(?:units?|pcs?|nos?|x|laptops?|devices?)?\s*(?:with\s*)?(?:bios|mdm|icloud|activation)\s*lock", re.I)
 
 
-def _cached_market(category: str, model: str) -> ModelSpecs | None:
-    """Read-only lookup from `model_cache` matching exact key OR longest token-subset exact model, then generic."""
+def _exact_cached_market(category: str, model: str, max_age_days: int = 30) -> ModelSpecs | None:
+    """Read-only exact/token-subset match in `model_cache` (never returns generic category cache)."""
     from .lookup import CACHE_VERSION, _key
-    if model.strip():
-        hit = store.get_model_cache(_key(model, category), 30)
+    for candidate in (model.strip(), clean_lookup_query(model)):
+        if not candidate:
+            continue
+        hit = store.get_model_cache(_key(candidate, category), max_age_days)
         if hit and (hit.market.get("usable") or hit.refurb):
             return hit
-        # Token-subset match: "Dell Latitude 5420 i5 11th Gen 16GB" -> "m2:laptop:dell latitude 5420"
-        m_toks = set(re.findall(r"[a-z0-9]+", model.lower()))
-        m_brands = m_toks & _BRAND_TOKENS
-        prefix = f"{CACHE_VERSION}:{category}:"
-        best_hit, best_score = None, (0, 0)
-        with store._model_cache_conn() as c:
-            rows = c.execute("SELECT key, fetched_at, body FROM model_cache WHERE key LIKE ?", (prefix + "%",)).fetchall()
-        for r in rows:
-            c_toks = set(r["key"][len(prefix):].split())
-            if not c_toks or not any(re.search(r"\d", t) for t in c_toks):
-                continue
-            c_brands = c_toks & _BRAND_TOKENS
-            if m_brands and c_brands and m_brands != c_brands:
-                continue
-            core = c_toks - _BRAND_TOKENS
-            if c_toks <= m_toks:
-                score = (2, len(c_toks))
-            elif len(core) >= 2 and core <= m_toks:
-                score = (1, len(core))
-            else:
-                continue
-            if score > best_score:
-                cand = ModelSpecs(**json.loads(r["body"]))
-                if cand.market.get("usable") or cand.refurb:
-                    best_hit, best_score = cand, score
-        if best_hit:
-            return best_hit
+    if not model.strip():
+        return None
+    m_toks = set(re.findall(r"[a-z0-9]+", model.lower()))
+    m_brands = m_toks & _BRAND_TOKENS
+    prefix = f"{CACHE_VERSION}:{category}:"
+    best_hit, best_score = None, (0, 0)
+    with store._model_cache_conn() as c:
+        rows = c.execute("SELECT key, fetched_at, body FROM model_cache WHERE key LIKE ?", (prefix + "%",)).fetchall()
+    for r in rows:
+        c_toks = set(r["key"][len(prefix):].split())
+        if not c_toks or not any(re.search(r"\d", t) for t in c_toks):
+            continue
+        c_brands = c_toks & _BRAND_TOKENS
+        if m_brands and c_brands and m_brands != c_brands:
+            continue
+        core = c_toks - _BRAND_TOKENS
+        if c_toks <= m_toks:
+            score = (2, len(c_toks))
+        elif len(core) >= 2 and core <= m_toks:
+            score = (1, len(core))
+        else:
+            continue
+        if score > best_score:
+            cand = ModelSpecs(**json.loads(r["body"]))
+            if cand.market.get("usable") or cand.refurb:
+                best_hit, best_score = cand, score
+    return best_hit
+
+
+def _cached_market(category: str, model: str) -> ModelSpecs | None:
+    """Read-only lookup from `model_cache` matching exact key OR longest token-subset exact model, then generic."""
+    from .lookup import CACHE_VERSION
+    hit = _exact_cached_market(category, model, 30)
+    if hit:
+        return hit
     return store.get_model_cache(f"{CACHE_VERSION}:generic:{category}", 30)
 
 
-def _line_gross(line: dict, inr_rate: float, px: dict, cats: dict, hz: dict, use_cache: bool = True) -> dict:
+def warm_market_cache(
+    raw_lines: list[dict],
+    provider,
+    refresh: bool = False,
+    max_workers: int = 2,
+    per_item_timeout: float = 22.0,
+    total_budget: float = 65.0,
+) -> dict:
+    """Run live Indian resale lookups for working non-hazard Excel lines and store results in `model_cache`."""
+    from .lookup import CACHE_VERSION, generic_cached, lookup_cached
+
+    stats = {
+        "provider": getattr(provider, "name", "unknown"),
+        "checked": 0,
+        "live_hits": 0,
+        "cache_hits": 0,
+        "fallbacks": 0,
+        "timed_out": 0,
+    }
+    if provider is None:
+        return stats
+
+    cats = devices()["categories"]
+    # Build deduplicated targets: ("model", cat, cleaned_query) or ("generic", cat, "")
+    targets: dict[tuple[str, str, str], bool] = {}
+    for ln in raw_lines:
+        cat = ln.get("category", "")
+        cond = ln.get("condition", "unknown")
+        if cat == "review_required" or cat not in cats or cond != "working":
+            continue
+        if _hazard_applies(cats[cat]["hazard"], cat, cond):
+            continue
+        raw_model = str(ln.get("model") or "").strip()
+        cleaned = "" if is_variant_only_model(raw_model) else clean_lookup_query(raw_model)
+        if cleaned:
+            targets[("model", cat, cleaned)] = True
+        else:
+            targets[("generic", cat, "")] = True
+
+    if not targets:
+        return stats
+
+    stats["checked"] = len(targets)
+    pending: list[tuple[str, str, str]] = []
+    for kind, cat, q in targets:
+        if not refresh:
+            if kind == "model" and _exact_cached_market(cat, q, 7) is not None:
+                stats["cache_hits"] += 1
+                continue
+            if kind == "generic":
+                g_hit = store.get_model_cache(f"{CACHE_VERSION}:generic:{cat}", 7)
+                if g_hit and g_hit.market.get("usable"):
+                    stats["cache_hits"] += 1
+                    continue
+        pending.append((kind, cat, q))
+
+    if not pending:
+        return stats
+
+    def _run_one(item: tuple[str, str, str]) -> str:
+        kind, cat, q = item
+        if kind == "model":
+            sp = lookup_cached(provider, q, cat, refresh=refresh)
+            if sp and (sp.market.get("usable") or sp.refurb):
+                return "live"
+            gen = generic_cached(provider, cat, refresh=refresh)
+            if gen and gen.market.get("usable"):
+                return "fallback"
+            return "fallback"
+        gen = generic_cached(provider, cat, refresh=refresh)
+        return "live" if (gen and gen.market.get("usable")) else "fallback"
+
+    deadline = time.monotonic() + total_budget
+    ex = ThreadPoolExecutor(max_workers=max(1, min(max_workers, len(pending))))
+    futures = {ex.submit(_run_one, t): t for t in pending}
+    done_futs = set()
+    try:
+        for fut in as_completed(futures, timeout=max(0.5, total_budget)):
+            done_futs.add(fut)
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                stats["timed_out"] += 1
+                continue
+            try:
+                outcome = fut.result(timeout=min(per_item_timeout, max(0.5, rem)))
+                if outcome == "live":
+                    stats["live_hits"] += 1
+                else:
+                    stats["fallbacks"] += 1
+            except TimeoutError:
+                stats["timed_out"] += 1
+            except Exception as e:
+                print("deal live lookup error:", repr(e))
+                stats["fallbacks"] += 1
+    except TimeoutError:
+        pass
+    finally:
+        for fut in futures:
+            if fut not in done_futs:
+                fut.cancel()
+                stats["timed_out"] += 1
+        ex.shutdown(wait=False, cancel_futures=True)
+    return stats
+
+
+def _line_gross(line: dict, inr_rate: float, px: dict, cats: dict, hz: dict, use_cache: bool = True, server_mode: str = "whole") -> dict:
     """Compute gross INR value (resale/scrap/rate-card) + refurb/hazard costs for one grouped RFQ line."""
     cat = line["category"]
     if cat == "review_required" or cat not in cats:
@@ -215,28 +465,45 @@ def _line_gross(line: dict, inr_rate: float, px: dict, cats: dict, hz: dict, use
             resale_lo_inr, resale_hi_inr = sp.refurb.low * inr_rate * qty, sp.refurb.high * inr_rate * qty
             resale_basis, resale_src = "refurb_listing", sp.price_source or "Price book"
         else:
-            af = AGE_FACTOR[age]
+            af = AGE_FACTOR.get(age, AGE_FACTOR["unknown"])
             resale_lo_inr = c["resale_usd"][0] * af * inr_rate * qty
             resale_hi_inr = c["resale_usd"][1] * af * inr_rate * qty
             resale_basis, resale_src = "seed_resale", "Generic seed estimate (age-adjusted)"
 
-        # Discount BIOS/MDM lock (proportionally when a partial count like "3 units BIOS lock" is stated!)
+        # Discount BIOS/MDM/cloud enrollment locks (ABM / Android Enterprise / Autopilot / BitLocker escrow)
         risks = set(line.get("risk_flags") or [])
+        mdm_st = str(line.get("mdm_status") or "clear").strip().lower()
+        mdm_days = max(0, int(line.get("mdm_days_locked") or 0))
         haircut = 1.0
         haircut_note = ""
-        if "bios_lock_risk" in risks:
+        if mdm_st in VALID_MDM_STATUSES and mdm_st != "clear":
+            if mdm_days >= 30:
+                haircut = 0.0
+                extra_flags.append("mdm_30d_cutoff")
+                haircut_note = f"MDM {mdm_st} ≥30d cutoff -> scrap floor"
+            else:
+                pct_drop = min(0.65, 0.25 + 0.015 * mdm_days)
+                haircut *= (1.0 - pct_drop)
+                extra_flags.append("mdm_unenroll_pending")
+                haircut_note = f"MDM {mdm_st} ({mdm_days}d, −{round(pct_drop*100)}%)"
+        elif "bios_lock_risk" in risks:
             pm = _PARTIAL_LOCK_RE.search(notes_blob)
             locked_n = min(qty, int(pm.group(1))) if pm and int(pm.group(1)) > 0 else qty
             frac = locked_n / max(qty, 1)
             haircut *= (1.0 - 0.55 * frac)
             haircut_note = f"BIOS haircut on {locked_n}/{qty} units"
-        if "no_storage_note" in risks:
+        if "no_storage_note" in risks and haircut > 0:
             haircut *= 0.85
             haircut_note = (haircut_note + ", no-SSD -15%").strip(", ")
         resale_lo_inr *= haircut
         resale_hi_inr *= haircut
 
         resale_mid = (resale_lo_inr + resale_hi_inr) / 2.0
+        if server_mode == "partout" and cat == "server" and haircut > 0:
+            resale_mid *= SERVER_PARTOUT_UPLIFT
+            resale_lo_inr *= SERVER_PARTOUT_UPLIFT
+            resale_hi_inr *= SERVER_PARTOUT_UPLIFT
+            haircut_note = (haircut_note + ", server part-out +28% DRAM/comp").strip(", ")
         refurb_pct = float(px.get("refurb_cost_pct", 0.25))
         if resale_mid * (1 - refurb_pct) > scrap_inr and resale_hi_inr > 0:
             gross_used_inr = round(resale_mid, 2)
@@ -246,6 +513,8 @@ def _line_gross(line: dict, inr_rate: float, px: dict, cats: dict, hz: dict, use
         else:
             gross_used_inr = scrap_inr
             refurb_cost_inr = 0.0
+            if haircut_note:
+                source_note = f"{source_note} ({haircut_note})"
     else:
         gross_used_inr = scrap_inr
         refurb_cost_inr = 0.0
@@ -315,6 +584,7 @@ def price_deal_lines(
     wipe_mode: str = "offsite",
     bid_mode: str = "target",
     use_cache: bool = True,
+    server_mode: str = "whole",
 ) -> dict:
     """Pure pricing orchestrator (creates no DB rows). Used for both creation and live recalculation."""
     cats, hz, px = devices()["categories"], devices()["hazards"], prices()
@@ -367,19 +637,21 @@ def price_deal_lines(
         site = ln.get("site") or "New Delhi"
         kg = float(ln["total_kg"])
         qty = int(ln["qty"])
-        g = _line_gross(ln, inr_rate, px, cats, hz, use_cache=use_cache)
+        g = _line_gross(ln, inr_rate, px, cats, hz, use_cache=use_cache, server_mode=server_mode)
         if ln["category"] == "review_required":
             er = {"schedule_code": "NON_EPR", "rate_inr_kg": 0.0}
             epr_inr = 0.0
             freight_alloc = 0.0
         else:
             er = epr.rate_for_category(ln["category"], mode=epr_mode)
-            epr_inr = round(kg * er["rate_inr_kg"], 2) if include_epr else 0.0
+            pkg_pct = max(0.0, min(70.0, float(ln.get("pkg_weight_pct") or 0.0)))
+            net_epr_kg = kg * (1.0 - pkg_pct / 100.0)
+            epr_inr = round(net_epr_kg * er["rate_inr_kg"], 2) if include_epr else 0.0
             share = (kg / site_mass[site]) if site_mass.get(site, 0) > 0 else 0.0
             freight_alloc = round(site_quotes[site]["cost_mid_inr"] * share, 2) if site in site_quotes else 0.0
         wipe_cost = round(wipe_unit * qty, 2) if g["data_bearing"] else 0.0
         net_floor = round(g["gross_used_inr"] + epr_inr - g["refurb_cost_inr"] - wipe_cost - g["hazard_cost_inr"] - freight_alloc, 2)
-        merged_flags = sorted(set((ln.get("risk_flags") or []) + (g.get("extra_flags") or [])))
+        merged_flags = _recompute_line_flags(ln, g.get("extra_flags") or [])
 
         computed.append({
             **ln,
@@ -545,6 +817,13 @@ def _hydrate_deal(row) -> dict:
     d["stress"] = json.loads(d.pop("stress_json") or "[]")
     d["warnings"] = json.loads(d.pop("warnings_json") or "[]")
     d["active_bid_inr"] = {"aggressive": d["bid_aggressive_inr"], "safe": d["bid_safe_inr"]}.get(d["bid_mode"], d["bid_target_inr"])
+    d["seller_type"] = d.get("seller_type") or "registered"
+    d["hsn_scope"] = d.get("hsn_scope") or "8549"
+    d["server_mode"] = d.get("server_mode") or "whole"
+    d["tax_summary"] = compute_gst_summary(d["active_bid_inr"], d["seller_type"], d["hsn_scope"], float(d.get("gst_pct") or 18.0))
+    d["rcm_cash_inr"] = d["tax_summary"]["rcm_cash_inr"]
+    d["gst_tds_inr"] = d["tax_summary"]["gst_tds_inr"]
+    d["rcm_einvoice_required"] = d["tax_summary"]["rcm_einvoice_required"]
     return d
 
 
@@ -573,34 +852,91 @@ def list_deals(include_demo: bool = True) -> list[dict]:
         return [_hydrate_deal(r) for r in c.execute(sql)]
 
 
-def reprice_deal(
-    deal_id: str,
+def prepare_reprice(
+    existing: dict,
     bid_mode: str | None = None,
     target_margin_pct: float | None = None,
     include_epr: bool | None = None,
     epr_mode: str | None = None,
     wipe_mode: str | None = None,
     line_updates: list[dict] | None = None,
-) -> dict | None:
-    """Update deal parameters or edited line fields and re-run the Deal Desk P&L."""
-    existing = get_deal(deal_id)
-    if not existing:
-        return None
-    bm = bid_mode or existing["bid_mode"]
+    seller_type: str | None = None,
+    hsn_scope: str | None = None,
+    server_mode: str | None = None,
+) -> tuple[str, float, bool, str, str, str, str, str, list[dict]]:
+    """Validate config & line edits and build normalized raw_lines before live lookup or repricing."""
+    bm = existing["bid_mode"] if bid_mode is None else str(bid_mode).strip().lower()
+    if bm not in VALID_BID_MODES:
+        raise ValueError(f"Invalid bid_mode '{bid_mode}'. Choose from: aggressive, target, safe.")
     tm = existing["target_margin_pct"] if target_margin_pct is None else float(target_margin_pct)
+    if not (0.0 <= tm <= 0.65):
+        raise ValueError("target_margin_pct must be between 0.0 and 0.65.")
     ie = existing["include_epr"] if include_epr is None else bool(include_epr)
-    em = epr_mode or existing["epr_mode"]
-    wm = wipe_mode or existing["wipe_mode"]
+    em = existing["epr_mode"] if epr_mode is None else str(epr_mode).strip().lower()
+    if em not in VALID_EPR_MODES:
+        raise ValueError(f"Invalid epr_mode '{epr_mode}'. Choose from: floor, active, market, ceiling.")
+    wm = existing["wipe_mode"] if wipe_mode is None else str(wipe_mode).strip().lower()
+    if wm not in VALID_WIPE_MODES:
+        raise ValueError(f"Invalid wipe_mode '{wipe_mode}'. Choose from: offsite, onsite, shred, none.")
+    st = (existing.get("seller_type") or "registered") if seller_type is None else str(seller_type).strip().lower()
+    if st not in VALID_SELLER_TYPES:
+        raise ValueError(f"Invalid seller_type '{seller_type}'. Choose from: registered, unregistered.")
+    hs = (existing.get("hsn_scope") or "8549") if hsn_scope is None else str(hsn_scope).strip()
+    if hs not in VALID_HSN_SCOPES:
+        raise ValueError(f"Invalid hsn_scope '{hsn_scope}'. Choose from: 8549, 72_81.")
+    sm = (existing.get("server_mode") or "whole") if server_mode is None else str(server_mode).strip().lower()
+    if sm not in VALID_SERVER_MODES:
+        raise ValueError(f"Invalid server_mode '{server_mode}'. Choose from: whole, partout.")
 
-    updates_by_id = {int(u["id"]): u for u in (line_updates or []) if "id" in u}
+    updates_by_id: dict[int, dict] = {}
+    for u in (line_updates or []):
+        if "id" not in u:
+            continue
+        try:
+            lid = int(u["id"])
+        except (TypeError, ValueError):
+            raise ValueError(f"Invalid line id '{u['id']}'.")
+        updates_by_id[lid] = u
+
     raw_lines = []
     cats = devices()["categories"]
     for ln in existing["lines"]:
         u = updates_by_id.get(ln["id"], {})
         cat = u.get("category", ln["category"])
         if cat not in cats and cat != "review_required":
-            cat = ln["category"]
-        qty = max(1, int(u.get("qty", ln["qty"])))
+            raise ValueError(f"Invalid category '{cat}' on line {ln['id']}.")
+        if "qty" in u:
+            raw_q = u["qty"]
+            if isinstance(raw_q, bool):
+                raise ValueError(f"Invalid qty '{raw_q}' on line {ln['id']}.")
+            try:
+                qty_val = int(str(raw_q).strip())
+            except (TypeError, ValueError):
+                raise ValueError(f"Invalid qty '{raw_q}' on line {ln['id']}. Enter a whole number between 1 and 10000.")
+            if not (1 <= qty_val <= 10000):
+                raise ValueError(f"Invalid qty '{qty_val}' on line {ln['id']}. Must be between 1 and 10000.")
+            qty = qty_val
+        else:
+            qty = int(ln["qty"])
+
+        cond = str(u.get("condition", ln["condition"])).strip().lower()
+        if cond not in VALID_CONDITIONS:
+            raise ValueError(f"Invalid condition '{cond}' on line {ln['id']}. Choose from: working, damaged, unknown.")
+        age_band = str(u.get("age_band", ln["age_band"])).strip().lower()
+        if age_band not in VALID_AGE_BANDS:
+            raise ValueError(f"Invalid age_band '{age_band}' on line {ln['id']}. Choose from: unknown, lt3, 3to6, gt6.")
+        mdm_st = str(u.get("mdm_status", ln.get("mdm_status") or "clear")).strip().lower()
+        if mdm_st not in VALID_MDM_STATUSES:
+            raise ValueError(f"Invalid mdm_status '{mdm_st}' on line {ln['id']}.")
+        try:
+            mdm_days = max(0, min(365, int(u.get("mdm_days_locked", ln.get("mdm_days_locked") or 0))))
+        except (TypeError, ValueError):
+            raise ValueError(f"Invalid mdm_days_locked on line {ln['id']}.")
+        try:
+            pkg_pct = max(0.0, min(70.0, float(u.get("pkg_weight_pct", ln.get("pkg_weight_pct") or 0.0))))
+        except (TypeError, ValueError):
+            raise ValueError(f"Invalid pkg_weight_pct on line {ln['id']}.")
+
         unit_kg = 0.0 if cat == "review_required" else float(cats[cat]["mass_kg"])
         label = "Unmapped — Review Required" if cat == "review_required" else cats[cat]["label"]
         raw_lines.append({
@@ -610,44 +946,74 @@ def reprice_deal(
             "label": label,
             "model": str(u.get("model", ln["model"]))[:120],
             "specs": str(u.get("specs", ln["specs"]))[:200],
-            "site": str(u.get("site", ln["site"]))[:120],
+            "site": str(u.get("site", ln["site"]))[:120].strip() or "New Delhi",
             "qty": qty,
             "unit_kg": unit_kg,
             "total_kg": round(unit_kg * qty, 2),
-            "condition": u.get("condition", ln["condition"]),
-            "age_band": u.get("age_band", ln["age_band"]),
+            "condition": cond,
+            "age_band": age_band,
+            "mdm_status": mdm_st,
+            "mdm_days_locked": mdm_days,
+            "pkg_weight_pct": pkg_pct,
             "risk_flags": ln["risk_flags"],
             "raw": ln["raw"],
         })
+    return bm, tm, ie, em, wm, st, hs, sm, raw_lines
 
-    priced = price_deal_lines(raw_lines, tm, ie, em, wm, bm)
+
+def reprice_deal(
+    deal_id: str,
+    bid_mode: str | None = None,
+    target_margin_pct: float | None = None,
+    include_epr: bool | None = None,
+    epr_mode: str | None = None,
+    wipe_mode: str | None = None,
+    line_updates: list[dict] | None = None,
+    seller_type: str | None = None,
+    hsn_scope: str | None = None,
+    server_mode: str | None = None,
+) -> dict | None:
+    """Update deal parameters or edited line fields and re-run the Deal Desk P&L."""
+    existing = get_deal(deal_id)
+    if not existing:
+        return None
+    bm, tm, ie, em, wm, st, hs, sm, raw_lines = prepare_reprice(
+        existing, bid_mode, target_margin_pct, include_epr, epr_mode, wipe_mode, line_updates, seller_type, hsn_scope, server_mode
+    )
+
+    priced = price_deal_lines(raw_lines, tm, ie, em, wm, bm, server_mode=sm)
+    new_warnings = _recompute_deal_warnings(existing.get("warnings") or [], priced["lines"])
     t = priced["totals"]
+    tax = compute_gst_summary(t["active_bid_inr"], st, hs, float(existing.get("gst_pct") or 18.0))
     now = _now()
     with store._conn() as c:
         c.execute(
             """UPDATE deals SET bid_mode=?, target_margin_pct=?, include_epr=?, epr_mode=?, wipe_mode=?,
+                seller_type=?, hsn_scope=?, server_mode=?, rcm_cash_inr=?, gst_tds_inr=?, rcm_einvoice_required=?,
                 total_units=?, total_mass_kg=?, total_gross_inr=?, total_epr_inr=?,
                 total_refurb_inr=?, total_wipe_inr=?, total_hazard_inr=?, total_logistics_inr=?,
                 max_break_even_inr=?, bid_aggressive_inr=?, bid_target_inr=?, bid_safe_inr=?,
-                sites_json=?, stress_json=?, updated_at=? WHERE id=?""",
+                sites_json=?, stress_json=?, warnings_json=?, updated_at=? WHERE id=?""",
             (
                 bm, tm, int(ie), em, wm,
+                st, hs, sm, tax["rcm_cash_inr"], tax["gst_tds_inr"], int(tax["rcm_einvoice_required"]),
                 t["total_units"], t["total_mass_kg"], t["total_gross_inr"], t["total_epr_inr"],
                 t["total_refurb_inr"], t["total_wipe_inr"], t["total_hazard_inr"], t["total_logistics_inr"],
                 t["max_break_even_inr"], t["bid_aggressive_inr"], t["bid_target_inr"], t["bid_safe_inr"],
-                json.dumps(priced["sites"]), json.dumps(priced["stress"]), now, deal_id,
+                json.dumps(priced["sites"]), json.dumps(priced["stress"]), json.dumps(new_warnings), now, deal_id,
             ),
         )
         for ln in priced["lines"]:
             c.execute(
                 """UPDATE deal_lines SET category=?, label=?, model=?, specs=?, site=?, qty=?, unit_kg=?, total_kg=?,
-                    condition=?, age_band=?, resale_low_inr=?, resale_high_inr=?, scrap_inr=?,
+                    condition=?, age_band=?, mdm_status=?, mdm_days_locked=?, pkg_weight_pct=?, resale_low_inr=?, resale_high_inr=?, scrap_inr=?,
                     epr_schedule=?, epr_rate_inr_kg=?, epr_inr=?, refurb_cost_inr=?, wipe_cost_inr=?,
                     hazard_cost_inr=?, freight_alloc_inr=?, gross_used_inr=?, net_floor_inr=?, bid_unit_inr=?,
                     basis=?, rate_item=?, source_note=?, risk_flags_json=?, market_json=? WHERE id=? AND deal_id=?""",
                 (
                     ln["category"], ln["label"], ln["model"], ln["specs"], ln["site"], ln["qty"],
                     ln["unit_kg"], ln["total_kg"], ln["condition"], ln["age_band"],
+                    ln.get("mdm_status", "clear"), int(ln.get("mdm_days_locked") or 0), float(ln.get("pkg_weight_pct") or 0.0),
                     ln["resale_low_inr"], ln["resale_high_inr"], ln["scrap_inr"],
                     ln["epr_schedule"], ln["epr_rate_inr_kg"], ln["epr_inr"],
                     ln["refurb_cost_inr"], ln["wipe_cost_inr"], ln["hazard_cost_inr"],
@@ -681,7 +1047,7 @@ def buyer_safe_lines(deal: dict) -> list[dict]:
         line_total = round(unit_bid * qty, 2)
         gst = round(max(0.0, line_total) * gst_pct / 100.0, 2)
         sla = ("Pending manual review / excluded from bid" if ln["category"] == "review_required"
-               else ("NIST SP 800-88 wipe + DPDP CoD" if ln["category"] in ("smartphone", "tablet", "laptop", "desktop_pc", "server", "hard_disk", "network_gear", "printer", "biometric_device", "card_swipe")
+               else ("NIST SP 800-88 Rev.2 (IEEE 2883) + DPDP CoD" if ln["category"] in ("smartphone", "tablet", "laptop", "desktop_pc", "server", "hard_disk", "network_gear", "printer", "biometric_device", "card_swipe")
                      else "CPCB Form-6 recycling"))
         out.append({
             "site": ln["site"],

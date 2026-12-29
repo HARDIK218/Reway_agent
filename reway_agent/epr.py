@@ -1,73 +1,108 @@
 """Editable CPCB Schedule-I EPR credit rate table (INR/kg).
 
-India E-Waste (Management) Amendment Rules (Rule 15(9), G.S.R. 164(E), Mar 2024) define a
-certificate trading band of 30% (floor) to 100% (ceiling) of Environmental Compensation (EC).
-Actual bilateral prices and Delhi High Court litigation evolve over time, so rates live in
-SQLite and are staff-editable — never hardcoded inside pricing formulas.
+India E-Waste (Management) Amendment Rules (Rule 15(9), G.S.R. 164(E), 8 Mar 2024) and
+MoEFCC-approved CPCB EC Guidelines Table 3 (9 Sep 2024) set a 30% (floor) to 100% (ceiling)
+Environmental Compensation (EC) trading band:
+  - ITEW (IT & telecom): ₹34/kg floor to ₹112/kg ceiling
+  - CEEW (consumer electronics & solar): ₹22/kg floor to ₹74/kg ceiling
+  - LSEEW (large/small equipment): ₹23/kg floor to ₹76/kg ceiling
+
+Rule 15(9) floor pricing faces ongoing Delhi High Court litigation (Blue Star interim order
+24 Dec 2025), so all rates live in SQLite and remain staff-editable.
 """
 from datetime import datetime, timezone
 
 from . import store
 
-# Default editable EPR schedules (INR/kg). Marked clearly as editable benchmarks.
+EPR_TARGETS_BY_FY = [
+    {"fy": "FY23-24", "target_pct": 60},
+    {"fy": "FY24-25", "target_pct": 60},
+    {"fy": "FY25-26", "target_pct": 70},
+    {"fy": "FY26-27", "target_pct": 70},
+    {"fy": "FY27-28+", "target_pct": 80},
+]
+
+# CPCB EC Guidelines Tables 1–2 (incl. ₹25/kg collection/transport + processing cost)
+METAL_EC_BENCHMARKS = [
+    {"metal": "Au", "label": "Gold", "unit": "g", "floor_inr": 772.0, "ceiling_inr": 2575.0},
+    {"metal": "Cu", "label": "Copper", "unit": "kg", "floor_inr": 562.0, "ceiling_inr": 1875.0},
+    {"metal": "Al", "label": "Aluminium", "unit": "kg", "floor_inr": 136.0, "ceiling_inr": 456.0},
+    {"metal": "Fe", "label": "Iron", "unit": "kg", "floor_inr": 30.0, "ceiling_inr": 101.0},
+]
+
+LITIGATION_NOTE = (
+    "Rule 15(9) floor prices remain on the books amid Delhi HC challenges "
+    "(interim relief on trader floor declarations, 24 Dec 2025). Verify live portal settlement rates."
+)
+
+# Default editable EPR schedules (INR/kg) aligned to CPCB Table 3 (G.S.R. 164(E), 9 Sep 2024 guidelines).
 DEFAULT_SCHEDULES = [
     (
         "ITEW_CORE",
         "ITEW",
         "IT & Telecom — Laptops, Desktops, Servers, Phones, Tablets",
-        22.0, 26.0, 73.0, 22.0,
-        "Editable benchmark (30%–100% EC band, ~₹22/kg floor cited under G.S.R. 164(E)). Confirm current CPCB portal rate before binding bids.",
+        34.0, 42.0, 112.0, 34.0,
+        "CPCB Table 3 ITEW (30%–100% EC band: ₹34 floor / ₹112 ceiling; GST e-invoice mandatory since 7 Jul 2026).",
     ),
     (
         "ITEW_PERIPH",
         "ITEW",
         "IT Peripherals — Monitors, Printers, Network Gear, Storage, Parts",
-        18.0, 22.0, 60.0, 18.0,
-        "Editable benchmark for Schedule-I IT peripherals. Confirm current CPCB portal rate.",
+        34.0, 40.0, 112.0, 34.0,
+        "CPCB Table 3 ITEW (₹34 floor / ₹112 ceiling). Confirm actual bilateral portal rate before binding bids.",
     ),
     (
         "CEEW_LARGE",
         "CEEW",
         "Large Consumer Appliances — ACs, Fridges, Washing Machines, TVs",
-        15.0, 20.0, 50.0, 15.0,
-        "Editable benchmark for large CEEW appliances (subject to ongoing High Court litigation).",
+        22.0, 28.0, 74.0, 22.0,
+        "CPCB Table 3 CEEW (₹22 floor / ₹74 ceiling; subject to ongoing Delhi HC litigation).",
     ),
     (
         "CEEW_SMALL",
-        "CEEW",
+        "LSEEW",
         "Small Electricals — Microwaves, Fans, Coolers, Geysers, Cooktops",
-        12.0, 16.0, 40.0, 12.0,
-        "Editable benchmark for small consumer electricals.",
+        23.0, 28.0, 76.0, 23.0,
+        "CPCB Table 3 LSEEW (₹23 floor / ₹76 ceiling).",
     ),
     (
         "BATT_LEAD",
         "BATT",
         "Battery Waste — UPS & Lead-Acid Units (BWMR 2022)",
         10.0, 14.0, 35.0, 10.0,
-        "Editable benchmark for Battery Waste Management Rules, 2022 credits (separate portal stream).",
+        "Separate BWMR 2022 portal stream (Rule 4(14) recycled-content mandate begins Apr 2027).",
     ),
     (
         "BATT_LI",
         "BATT",
         "Battery Waste — Li-ion Packs (BWMR 2022)",
         18.0, 24.0, 60.0, 18.0,
-        "Editable benchmark for Li-ion Battery Waste Management Rules, 2022 credits.",
+        "BWMR 2022 Li-ion stream (GST e-invoice since 1 Jul 2026; black-mass export banned 10 Nov 2026).",
     ),
     (
         "LAMP_HG",
         "CEEW",
         "Mercury Lamps — Fluorescent Tubes & CFLs",
-        10.0, 12.0, 35.0, 10.0,
-        "Editable benchmark for mercury-bearing lamps.",
+        22.0, 26.0, 74.0, 22.0,
+        "CPCB Table 3 CEEW benchmark for mercury-bearing lamps (verify sub-category portal mapping).",
     ),
     (
         "NON_EPR",
         "NONE",
         "Non-EPR / Raw Metal Scrap (Copper, Aluminium)",
         0.0, 0.0, 0.0, 0.0,
-        "Raw sorted metal scrap typically carries no separate EPR certificate value.",
+        "Raw sorted metal scrap (Ch. 72–81) carries no separate EPR certificate value.",
     ),
 ]
+
+# Legacy pre-Phase-1 untouched defaults -> upgraded safely without clobbering staff edits
+_LEGACY_DEFAULTS = {
+    "ITEW_CORE": (22.0, 73.0),
+    "ITEW_PERIPH": (18.0, 60.0),
+    "CEEW_LARGE": (15.0, 50.0),
+    "CEEW_SMALL": (12.0, 40.0),
+    "LAMP_HG": (10.0, 35.0),
+}
 
 CATEGORY_TO_SCHEDULE: dict[str, str] = {
     "smartphone": "ITEW_CORE",
@@ -136,10 +171,17 @@ def init_tables() -> None:
             )
         """)
         for row in DEFAULT_SCHEDULES:
-            c.execute(
-                "INSERT OR IGNORE INTO epr_rates VALUES (?,?,?,?,?,?,?,?,?)",
-                (*row, now),
-            )
+            code, grp, lbl, flr, mkt, ceil, act, note = row
+            c.execute("INSERT OR IGNORE INTO epr_rates VALUES (?,?,?,?,?,?,?,?,?)", (*row, now))
+            if code in _LEGACY_DEFAULTS:
+                old_flr, old_ceil = _LEGACY_DEFAULTS[code]
+                # Only migrate rows that still sit on the old mistaken default values
+                c.execute(
+                    """UPDATE epr_rates SET category_group=?, rate_floor_inr_kg=?, rate_market_inr_kg=?,
+                       rate_ceiling_inr_kg=?, active_rate_inr_kg=?, source_note=?, updated_at=?
+                       WHERE schedule_code=? AND rate_floor_inr_kg=? AND rate_ceiling_inr_kg=? AND active_rate_inr_kg=?""",
+                    (grp, flr, mkt, ceil, act, note, now, code, old_flr, old_ceil, old_flr),
+                )
 
 
 def list_rates() -> list[dict]:

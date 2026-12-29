@@ -18,7 +18,8 @@ HEADER_ALIASES: dict[str, tuple[str, ...]] = {
     "category": ("category", "asset type", "item type", "device type", "equipment type", "class", "item", "product type", "type"),
     "model": ("model", "make & model", "make and model", "description", "asset description", "particulars", "configuration", "config", "specs", "specification", "product", "name"),
     "brand": ("brand", "make", "manufacturer", "oem", "vendor"),
-    "qty": ("qty", "quantity", "count", "units", "nos", "no of units", "weight kg", "weight"),
+    "qty": ("qty", "quantity", "count", "units", "nos", "no of units"),
+    "weight_kg": ("weight (kg)", "weight kg", "wt (kg)", "wt kg", "gross weight", "net weight", "mass kg", "weight", "kg"),
     "condition": ("condition", "status", "grade", "working status", "working", "health", "asset status", "functional status"),
     "age": ("age", "age band", "age (yrs)", "age yrs", "purchase year", "year", "mfg year", "dom", "vintage", "acquired", "po year"),
     "site": ("site", "location", "city", "branch", "office", "pickup location", "warehouse", "pin", "pincode", "zip", "address"),
@@ -71,10 +72,10 @@ CATEGORY_PATTERNS: list[tuple[str, str]] = [
     ("printer", r"\b(printers?|laserjet|mfp|scanners?|fax|officejet|ecotank|copiers?)\b"),
     ("server", r"\b(servers?|poweredge|proliant|rack\s*units?|r7[234]0|r6[345]0|dl380)\b"),
     ("network_gear", r"\b(switch(?:es)?|routers?|catalyst|unifi|access\s*points?|firewalls?|modems?|fortigate|cisco|aruba|ubiquiti)\b"),
-    ("desktop_pc", r"\b(desktops?|optiplex|elitedesk|thinkcentre|all.?in.?one|\baio\b|workstations?|tower\s*pcs?|\bcpus?\b|\bpcs?\b)\b"),
+    ("desktop_pc", r"\b(desktops?|optiplex|elitedesk|thinkcentre|thinkstation|all.?in.?one|\baio\b|workstations?|tower\s*pcs?|mini\s*pcs?|imacs?|mac\s*mini|mac\s*studio|\bnuc\b|\bcpus?\b|\bpcs?\b)\b"),
     ("tablet", r"\b(tablets?|ipads?|galaxy\s*tab|surface\s*go)\b"),
     ("smartphone", r"\b(smartphones?|iphones?|galaxy\s*s\d|pixel\s*\d|oneplus|mobiles?|phones?)\b"),
-    ("laptop", r"\b(laptops?|notebooks?|macbooks?|latitudes?|thinkpads?|elitebooks?|probooks?|xps|inspiron|pavilion|vostro|ideapad|\blat\s*\d{4})\b"),
+    ("laptop", r"\b(laptops?|notebooks?|macbooks?|latitudes?|thinkpads?|elitebooks?|probooks?|zbooks?|xps|inspiron|pavilion|vostro|ideapad|yoga|zenbook|vivobook|spectre|envy|legion|rog|precision|chromebooks?|swift\s*\d|spin\s*\d|aspire|nitro|gram\s*\d|surface\s*(?:laptop|book|studio|pro)|\blat\s*\d{4})\b"),
     ("keyboard_mouse", r"\b(keyboards?|mouse|mice|kb\s*/\s*mouse|wireless\s*combo)\b"),
 ]
 
@@ -206,6 +207,16 @@ def parse_qty(text: str) -> int:
     return max(1, min(10000, int(round(float(m.group(0))))))
 
 
+def parse_weight_kg(text: str) -> float:
+    if text is None or str(text).strip() == "":
+        return 0.0
+    m = _NUM_RE.search(str(text).replace(",", ""))
+    if not m:
+        return 0.0
+    val = float(m.group(0))
+    return val if 0 < val <= 100000 else 0.0
+
+
 def extract_model_and_specs(brand: str, text: str) -> tuple[str, str]:
     raw = f"{brand} {text}".strip()
     for pat, repl in _MODEL_SHORTHAND:
@@ -229,7 +240,8 @@ def _read_rows_from_file(filename: str, data: bytes) -> tuple[list[str], list[li
             rows = [r for r in rows if any(r)]
             if len(rows) < 2:
                 continue
-            sc = len(map_headers(rows[0])) * 10 + min(len(rows), 20)
+            best_hdr = max(len(map_headers(r)) for r in rows[:5])
+            sc = best_hdr * 10 + min(len(rows), 20)
             if sc > best_score:
                 best_ws, best_score = ws, sc
         if best_ws is None:
@@ -336,7 +348,12 @@ def parse_rfq(filename: str, data: bytes, default_site: str = "New Delhi") -> di
             elif cat in KG_CATEGORIES:
                 label = cats[cat]["label"]
                 unit_kg = float(cats[cat]["mass_kg"])
-                total_kg = float(qty)
+                w_kg = parse_weight_kg(cell(r, "weight_kg")) if not bundle_items else 0.0
+                if w_kg > 0:
+                    qty = max(1, min(10000, int(round(w_kg))))
+                    total_kg = round(w_kg, 2)
+                else:
+                    total_kg = float(qty)
                 risk_flags.append("weight_based_scrap")
             else:
                 label = cats[cat]["label"]
